@@ -17,11 +17,12 @@
     category: ["category"],
     title: ["topic heading", "title", "topic"],
     filename: ["video filename", "filename", "file name"],
+    drive: ["drive link", "video link", "url"],
     caption: ["instagram caption", "caption"],
     hashtags: ["hashtags", "tags"],
     status: ["status"]
   };
-  var DEFAULT_COLS = { date: 0, slot: 1, category: 2, title: 3, filename: 5, caption: 7, hashtags: 8, status: 9 };
+  var DEFAULT_COLS = { date: 0, slot: 1, category: 2, title: 3, filename: 5, drive: 6, caption: 7, hashtags: 8, status: 9 };
 
   function $(id) { return document.getElementById(id); }
 
@@ -80,7 +81,7 @@
       var status = cell(row, cols.status).toUpperCase();
       var item = {
         date: cell(row, cols.date), slot: cell(row, cols.slot), category: cell(row, cols.category),
-        title: cell(row, cols.title), filename: cell(row, cols.filename),
+        title: cell(row, cols.title), filename: cell(row, cols.filename), drive: cell(row, cols.drive),
         caption: cell(row, cols.caption), hashtags: cell(row, cols.hashtags)
       };
       if (status === "READY") out.ready.push(item);
@@ -89,6 +90,17 @@
       else if (status.indexOf("TIMEOUT") === 0 || status === "FAILED") out.attention++;
     });
     return out;
+  }
+
+  // Embedded Drive player (only works if the file/folder is shared "Anyone with the link").
+  function preview(link) {
+    var m = /\/d\/([A-Za-z0-9_-]+)/.exec(link || "") || /[?&]id=([A-Za-z0-9_-]+)/.exec(link || "");
+    if (!m) return "";
+    var id = m[1];
+    return "<div class='video-box'><iframe src='https://drive.google.com/file/d/" + id +
+      "/preview' loading='lazy' allow='autoplay; fullscreen' allowfullscreen></iframe></div>" +
+      "<a class='open-link' href='https://drive.google.com/file/d/" + id +
+      "/view' target='_blank' rel='noopener'>Open video in Drive</a>";
   }
 
   function card(item, badgeText, badgeClass, orderLabel) {
@@ -101,6 +113,7 @@
       "<span class='badge " + badgeClass + "'>" + esc(badgeText) + "</span></div>" +
       "<h3 class='card-title'>" + esc(item.title || item.filename || "Untitled Reel") + "</h3>" +
       "<div class='file-line'>File: <code>" + esc(item.filename || "-") + "</code></div>" +
+      (orderLabel ? preview(item.drive) : "") +
       "<details class='cap-box'" + (orderLabel ? " open" : "") + "><summary>Caption &amp; Hashtags</summary>" +
       "<p class='caption-text'>" + esc(item.caption || "No caption provided.") + "</p>" +
       (item.hashtags ? "<p class='hashtags'>" + esc(item.hashtags) + "</p>" : "") +

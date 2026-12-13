@@ -1,6 +1,7 @@
 import html
 import json
 import os
+import re
 from datetime import datetime, timezone, timedelta
 import gspread
 import requests
@@ -46,6 +47,7 @@ def resolve_columns(header_row):
         "title": 3,
         "source": 4,
         "filename": 5,
+        "drive": 6,
         "caption": 7,
         "hashtags": 8,
         "status": 9,
@@ -60,6 +62,7 @@ def resolve_columns(header_row):
         "title": ("topic heading", "title", "topic"),
         "source": ("primary source", "source"),
         "filename": ("video filename", "filename", "file name"),
+        "drive": ("drive link", "video link", "url"),
         "caption": ("instagram caption", "caption"),
         "hashtags": ("hashtags", "tags"),
         "status": ("status",),
@@ -189,6 +192,7 @@ def check_google_and_fetch_reels():
                     "category": cell(row, cols["category"]),
                     "title": cell(row, cols["title"]),
                     "filename": cell(row, cols["filename"]),
+                    "drive": cell(row, cols["drive"]),
                     "caption": cell(row, cols["caption"]),
                     "hashtags": cell(row, cols["hashtags"]),
                     "status": status,
@@ -221,6 +225,17 @@ def render_card(item, badge_text, badge_class, order_label=""):
     filename = html.escape(item["filename"] or "-")
     caption = html.escape(item["caption"] or "No caption provided.")
     hashtags = html.escape(item["hashtags"] or "")
+    preview = ""
+    if order_label:
+        m = re.search(r"/d/([A-Za-z0-9_-]+)", item.get("drive", "")) or re.search(r"[?&]id=([A-Za-z0-9_-]+)", item.get("drive", ""))
+        if m:
+            fid = m.group(1)
+            preview = (
+                "<div class='video-box'><iframe src='https://drive.google.com/file/d/" + fid +
+                "/preview' loading='lazy' allow='autoplay; fullscreen' allowfullscreen></iframe></div>"
+                "<a class='open-link' href='https://drive.google.com/file/d/" + fid +
+                "/view' target='_blank' rel='noopener'>Open video in Drive</a>"
+            )
     prefix = f"<span class='order-pill'>{html.escape(order_label)}</span>" if order_label else ""
 
     return f"""
@@ -236,6 +251,7 @@ def render_card(item, badge_text, badge_class, order_label=""):
       </div>
       <h3 class="card-title">{title}</h3>
       <div class="file-line">File: <code>{filename}</code></div>
+      {preview}
       <details class="cap-box" {"open" if order_label else ""}>
         <summary>Caption &amp; Hashtags</summary>
         <p class="caption-text">{caption}</p>
@@ -416,6 +432,9 @@ def render_html(google_ok, google_msg, buffer_ok, buffer_msg, last_upload_status
     .val-amber {{ color: var(--amber); }}
     .val-green {{ color: var(--green); }}
     .val-grey {{ color: #cbd5e1; }}
+    .video-box {{ max-width: 240px; aspect-ratio: 9 / 16; margin: 0 0 10px; border-radius: 10px; overflow: hidden; background: #000; }}
+    .video-box iframe {{ width: 100%; height: 100%; border: 0; }}
+    .open-link {{ display: inline-block; font-size: 12px; color: #60a5fa; margin: 0 0 10px; }}
     .live-line {{ font-size: 12px; color: var(--muted); margin: -6px 0 12px; }}
     .live-line.live-ok {{ color: #34d399; }}
     .badge-grey {{ background: rgba(148, 163, 184, 0.14); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.35); }}
