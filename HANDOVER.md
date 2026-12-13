@@ -6,6 +6,8 @@
    - Publishes the MP4 as an Instagram Reel via **Buffer GraphQL API** (`https://api.buffer.com`) with `isAiGenerated: true` (compliant with Instagram's Dec 2, 2026 AI label rule).
    - Polls Buffer until `status == "sent"`, revokes the temporary public Drive link, marks the Sheet row `POSTED`, moves the MP4 to `Auto_Reels_Queue/Posted/`, and refreshes the read-only dashboard.
    - **A row is `POSTED` only after Buffer confirms `sent`.** If Buffer does not confirm within 6 minutes the row becomes `TIMEOUT:<buffer_post_id>` (never READY, never POSTED); the next run re-checks it and turns it into `POSTED` (confirmed) or `FAILED` (Buffer error). A Buffer-reported error marks the row `FAILED` and fails the workflow. A row stays `READY` only if Buffer never created a post.
+   - **One bad row never blocks the queue.** `upload_reel.py` walks all `READY` rows oldest-first and stops after the first Reel that is posted (or goes TIMEOUT). A row with a bad file/link (Drive 400/403/404, MP4 not found) or a Buffer media/createPost rejection is marked `FAILED` and the next READY row is tried in the same run. Network errors, 5xx, rate limits, auth problems and unknown errors leave the row `READY` and stop the run (retried at the next slot). Safety cap: max 3 `FAILED` rows per run so a systemic problem cannot wipe the whole queue. If the Drive Link id is not accessible, the script also tries to find the MP4 by filename inside `Auto_Reels_Queue`.
+   - To retry a `FAILED` row: fix the file/link, then set its Status back to `READY` by hand.
 2. **Live Read-Only Status Dashboard (`build_dashboard.py` + `update_dashboard.yml` + GitHub Pages):**
    - Generates a fast, mobile/Chrome-friendly static page at `docs/index.html`.
    - Shows:
