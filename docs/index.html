@@ -5,16 +5,232 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>RupeeDesk — Live Auto-Reels Monitor</title>
   <style>
-    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0a111d; color: #f1f5f9; display: flex; min-height: 100vh; align-items: center; justify-content: center; padding: 24px; }
-    .box { max-width: 520px; background: #111c2e; border: 1px solid #24324a; border-radius: 14px; padding: 28px; text-align: center; }
-    h1 { margin: 0 0 10px; font-size: 22px; color: #fbbf24; }
-    p { margin: 0; color: #94a3b8; line-height: 1.6; font-size: 15px; }
+    :root {
+      --bg: #0a111d;
+      --surface: #111c2e;
+      --border: #223049;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --amber: #f59e0b;
+      --amber-bg: rgba(245, 158, 11, 0.14);
+      --green: #10b981;
+      --green-bg: rgba(16, 185, 129, 0.14);
+      --red: #f43f5e;
+      --red-bg: rgba(244, 63, 94, 0.16);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      padding: 20px 14px 48px;
+    }
+    .wrap { max-width: 780px; margin: 0 auto; }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 18px;
+    }
+    h1 { margin: 0; font-size: 22px; letter-spacing: -0.02em; }
+    .brand-accent { color: var(--amber); }
+    .ro-pill {
+      font-size: 12px;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: #1e293b;
+      color: #cbd5e1;
+      border: 1px solid #334155;
+    }
+    .sync-line { width: 100%; font-size: 13px; color: var(--muted); margin-top: 4px; }
+    .health-banner {
+      border-radius: 12px;
+      padding: 16px 18px;
+      margin-bottom: 16px;
+      border: 1px solid;
+    }
+    .banner-ok {
+      background: rgba(16, 185, 129, 0.12);
+      border-color: rgba(16, 185, 129, 0.45);
+    }
+    .banner-err {
+      background: rgba(244, 63, 94, 0.14);
+      border-color: rgba(244, 63, 94, 0.55);
+    }
+    .banner-title {
+      font-size: 16px;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      margin: 0 0 4px;
+    }
+    .banner-ok .banner-title { color: #34d399; }
+    .banner-err .banner-title { color: #fb7185; }
+    .banner-sub { margin: 0; font-size: 13px; color: #e2e8f0; }
+    .health-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+    @media (max-width: 560px) {
+      .health-grid { grid-template-columns: 1fr; }
+    }
+    .health-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+    }
+    .hc-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+    .hc-name { font-size: 13px; font-weight: 700; color: #cbd5e1; }
+    .pill-ok { font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 6px; background: var(--green-bg); color: var(--green); }
+    .pill-err { font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 6px; background: var(--red-bg); color: var(--red); }
+    .hc-msg { font-size: 12px; color: var(--muted); word-break: break-word; }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      margin-bottom: 24px;
+    }
+    .stat {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+    }
+    .stat-label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .stat-val { font-size: 26px; font-weight: 800; margin-top: 4px; }
+    .val-amber { color: var(--amber); }
+    .val-green { color: var(--green); }
+    h2 {
+      font-size: 16px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: #cbd5e1;
+      margin: 26px 0 12px;
+    }
+    .sub-note { margin: -6px 0 12px; font-size: 13px; color: var(--muted); }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 12px;
+    }
+    .card-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+    .meta-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .order-pill {
+      background: var(--amber);
+      color: #0a111d;
+      font-size: 11px;
+      font-weight: 800;
+      padding: 3px 8px;
+      border-radius: 6px;
+    }
+    .chip { font-size: 12px; color: #cbd5e1; background: #1a2740; padding: 3px 8px; border-radius: 6px; }
+    .chip-cat { color: #93c5fd; }
+    .badge { font-size: 11px; font-weight: 800; padding: 4px 9px; border-radius: 6px; letter-spacing: 0.04em; }
+    .badge-amber { background: var(--amber-bg); color: var(--amber); border: 1px solid rgba(245, 158, 11, 0.35); }
+    .badge-green { background: var(--green-bg); color: var(--green); border: 1px solid rgba(16, 185, 129, 0.35); }
+    .card-title { margin: 0 0 6px; font-size: 17px; color: #ffffff; }
+    .file-line { font-size: 12px; color: var(--muted); margin-bottom: 10px; word-break: break-all; }
+    .file-line code { color: #cbd5e1; background: #0d1626; padding: 2px 6px; border-radius: 4px; }
+    .cap-box { background: #0c1524; border: 1px solid #1d2b44; border-radius: 8px; padding: 10px 12px; }
+    .cap-box summary { cursor: pointer; font-size: 13px; font-weight: 600; color: #cbd5e1; }
+    .caption-text { margin: 10px 0 0; font-size: 14px; color: #e2e8f0; white-space: pre-wrap; }
+    .hashtags { margin: 8px 0 0; font-size: 13px; color: #60a5fa; word-break: break-word; }
+    .empty { background: var(--surface); border: 1px dashed var(--border); border-radius: 12px; padding: 20px; color: var(--muted); text-align: center; font-size: 14px; }
+    footer { margin-top: 32px; text-align: center; font-size: 12px; color: var(--muted); }
   </style>
 </head>
 <body>
-  <div class="box">
-    <h1>RupeeDesk Auto-Reels Monitor</h1>
-    <p>Waiting for first sync. Open GitHub Actions and run <strong>Update Read-Only Dashboard</strong> to load your upcoming and posted Reels.</p>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1><span class="brand-accent">@RupeeDesk</span> Auto-Reels Monitor</h1>
+        <div class="sync-line">Last checked: 13 Dec 2026, 11:43 AM (IST)</div>
+      </div>
+      <span class="ro-pill">READ-ONLY</span>
+    </header>
+
+    <section class="health-banner banner-ok">
+      <div class="banner-title">ALL WORKING &bull; ACTIVE</div>
+      <p class="banner-sub">Google Drive JSON, Buffer API, and Instagram connection are healthy.</p>
+    </section>
+
+    <section class="health-grid">
+      <div class="health-card">
+        <div class="hc-top">
+          <span class="hc-name">Google Drive &amp; Sheet JSON</span>
+          <span class="pill-ok">WORKING</span>
+        </div>
+        <div class="hc-msg">ACTIVE — Google Drive &amp; Reels_Topic_Tracker synced</div>
+      </div>
+      <div class="health-card">
+        <div class="hc-top">
+          <span class="hc-name">Buffer API &amp; Instagram</span>
+          <span class="pill-ok">WORKING</span>
+        </div>
+        <div class="hc-msg">ACTIVE — Connected to Instagram (rupeedesk.in)</div>
+      </div>
+    </section>
+
+    <section class="stats">
+      <div class="stat">
+        <div class="stat-label">Up Next (Ready)</div>
+        <div class="stat-val val-amber">0</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Total Posted</div>
+        <div class="stat-val val-green">1</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">System Status</div>
+        <div class="stat-val" style="font-size:18px; padding-top:6px; color:#34d399;">ACTIVE</div>
+      </div>
+    </section>
+
+    <h2>Next Upcoming Reels (Queue)</h2>
+    
+    <div class='empty'>No READY Reels in queue right now.</div>
+
+    <h2>Already Uploaded Reels (History)</h2>
+    
+    <article class="card">
+      <div class="card-top">
+        <div class="meta-row">
+          
+          <span class="chip">2026-12-13</span>
+          <span class="chip">Slot 1 (Morning)</span>
+          <span class="chip chip-cat">Indian Business Breaking News</span>
+        </div>
+        <span class="badge badge-green">POSTED</span>
+      </div>
+      <h3 class="card-title">India-Canada CEPA Trade Deal Declared &quot;Done Deal&quot;: 27+ Agreements Worth C$10B &amp; Zero-Duty Export Access</h3>
+      <div class="file-line">File: <code>2026-12-13_Slot1_India_Canada_CEPA_Deal.mp4</code></div>
+      <details class="cap-box" >
+        <summary>Caption &amp; Hashtags</summary>
+        <p class="caption-text">Aaj subah ki sabse badi business breaking news — India aur Canada ke beech CEPA mega trade deal pakki ho gayi hai! Commerce Minister Piyush Goyal ne ise &quot;done deal&quot; bataya hai, aur PM Modi ke Ottawa visit par 27+ commercial agreements (C$10 Billion tak) aage badhe hain. Indian aur Rajasthan ke textiles, gems &amp; engineering exporters ko Day 1 se 0% import duty access milega, aur 2030 tak bilateral trade target C$70 Billion! Kya yeh deal India ko next global export king banayegi? Comment mein YES ya NO likhein!</p>
+        <p class='hashtags'>#IndianBusiness #BusinessNewsIndia #IndiaCanada #CEPA #MakeInIndia #RupeeDesk #IndianEconomy #ExportIndia</p>
+      </details>
+    </article>
+    
+
+    <footer>Auto-generated by GitHub Actions &bull; Read-only status view (zero credentials or edit controls).</footer>
   </div>
 </body>
 </html>
