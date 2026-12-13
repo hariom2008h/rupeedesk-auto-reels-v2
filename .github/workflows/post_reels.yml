@@ -1,0 +1,63 @@
+name: Auto Post Reels to Instagram (Buffer)
+
+on:
+  schedule:
+    # 5 daily IST slots (UTC = IST - 5:30):
+    - cron: '30 3 * * *'   # 9:00 AM IST
+    - cron: '30 8 * * *'   # 2:00 PM IST
+    - cron: '30 11 * * *'  # 5:00 PM IST
+    - cron: '30 13 * * *'  # 7:00 PM IST
+    - cron: '30 17 * * *'  # 11:00 PM IST
+  workflow_dispatch:
+
+concurrency:
+  group: post-instagram-reel
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  post-reel:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Upload next READY Reel via Buffer
+        id: upload
+        continue-on-error: true
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
+          BUFFER_IG_CHANNEL_ID: ${{ secrets.BUFFER_IG_CHANNEL_ID }}
+        run: python upload_reel.py
+
+      - name: Refresh Read-Only Dashboard with Live Health Check
+        if: always()
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
+          UPLOAD_STEP_OUTCOME: ${{ steps.upload.outcome }}
+        run: python build_dashboard.py
+
+      - name: Publish updated dashboard to GitHub Pages
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add docs/index.html
+          git diff --staged --quiet || git commit -m "Update read-only Reels dashboard & health status"
+          git push
+
+      - name: Fail workflow if Reel upload failed
+        if: steps.upload.outcome == 'failure'
+        run: exit 1

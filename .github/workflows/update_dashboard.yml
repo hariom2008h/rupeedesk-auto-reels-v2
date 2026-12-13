@@ -1,0 +1,43 @@
+name: Update Read-Only Dashboard
+
+on:
+  schedule:
+    # Refreshes dashboard & checks Google + Buffer health every 4 hours
+    - cron: '15 */4 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: update-reels-dashboard
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  refresh-dashboard:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Build static read-only dashboard & check API health
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
+        run: python build_dashboard.py
+
+      - name: Commit updated docs/index.html
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add docs/index.html
+          git diff --staged --quiet || git commit -m "Sync read-only Reels dashboard & health status"
+          git push
