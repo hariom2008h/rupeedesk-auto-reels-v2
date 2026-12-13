@@ -7,6 +7,7 @@ import gspread
 import requests
 from google.oauth2.service_account import Credentials
 from googleapiclient.discovery import build
+from googleapiclient.errors import HttpError
 
 SCOPES = [
     "https://www.googleapis.com/auth/drive",
@@ -416,6 +417,38 @@ def reconcile_timeouts(api_key, drive, ws, rows, cols, queue_folder_id, posted_f
     return changed
 
 
+def resolve_accessible_file(drive, drive_link, filename, queue_folder_id, row_idx):
+    """Return a Drive file id the service account can actually open.
+
+    Tries the id in the sheet's Drive Link first; if that id is missing, wrong, or not
+    shared with the service account (404/403), falls back to finding the MP4 by its
+    filename inside Auto_Reels_Queue. Raises a clear error if neither works.
+    """
+    link_id = extract_file_id(drive_link, drive, None, queue_folder_id)
+    if link_id:
+        try:
+            drive.files().get(fileId=link_id, fields="id", supportsAllDrives=True).execute()
+            return link_id
+        except HttpError as err:
+            code = getattr(err.resp, "status", None)
+            if code not in (403, 404):
+                raise
+            print(
+                f"Row {row_idx}: Drive Link id {link_id} is not accessible to the service "
+                f"account (HTTP {code}). Trying filename lookup instead."
+            )
+    if filename:
+        found = find_drive_item(drive, filename.strip(), parent_id=queue_folder_id)
+        if found:
+            print(f"Row {row_idx}: using '{filename}' found in Auto_Reels_Queue (id {found['id']}).")
+            return found["id"]
+    raise RuntimeError(
+        f"Row {row_idx}: MP4 not accessible. Drive Link id={link_id or 'none'} is not visible to the "
+        f"service account and '{filename}' was not found directly inside Auto_Reels_Queue. "
+        "Fix the Drive Link / move the file into Auto_Reels_Queue (shared with the service account)."
+    )
+
+
 def main():
     api_key = os.environ.get("BUFFER_API_KEY", "").strip()
     if not api_key:
@@ -480,11 +513,9 @@ def main():
     hashtags = get_cell(target_row, cols["hashtags"])
     full_caption = build_caption(caption_text, hashtags)
 
-    file_id = extract_file_id(drive_link, drive, filename, queue_folder["id"])
-    if not file_id:
-        raise RuntimeError(
-            f"Could not find MP4 file for row {target_row_idx} (filename='{filename}')."
-        )
+    file_id = resolve_accessible_file(
+        drive, drive_link, filename, queue_folder["id"], target_row_idx
+    )
 
     perm = drive.permissions().create(
         fileId=file_id,
