@@ -174,14 +174,14 @@
     <header>
       <div>
         <h1><span class="brand-accent">@RupeeDesk</span> Auto-Reels Monitor</h1>
-        <div class="sync-line">Last checked: 13 Dec 2026, 03:04 PM (IST)</div>
+        <div class="sync-line">Last checked: 13 Dec 2026, 06:37 PM (IST)</div>
       </div>
       <span class="ro-pill">READ-ONLY</span>
     </header>
 
-    <section class="health-banner banner-ok">
-      <div class="banner-title">ALL WORKING &bull; ACTIVE</div>
-      <p class="banner-sub">Google Drive JSON, Buffer API, and Instagram connection are healthy.</p>
+    <section class="health-banner banner-err">
+      <div class="banner-title">ERROR DETECTED &bull; ATTENTION NEEDED</div>
+      <p class="banner-sub">Last scheduled Reel upload job failed — check GitHub Actions logs.</p>
     </section>
 
     <section class="health-grid">
@@ -201,12 +201,12 @@
       </div>
     </section>
 
-    <div class="live-line" id="live-status">Queue data: showing saved snapshot (loading live sheet&hellip;)</div>
+    <div class="live-line" id="live-status">Queue data: showing snapshot from 13 Dec 2026, 06:37 PM IST (loading live sheet&hellip;)</div>
 
     <section class="stats">
       <div class="stat">
         <div class="stat-label">Up Next (Ready)</div>
-        <div class="stat-val val-amber" id="stat-ready">0</div>
+        <div class="stat-val val-amber" id="stat-ready">2</div>
       </div>
       <div class="stat">
         <div class="stat-label">Total Posted</div>
@@ -214,17 +214,58 @@
       </div>
       <div class="stat">
         <div class="stat-label">Demo</div>
-        <div class="stat-val val-grey" id="stat-demo">0</div>
+        <div class="stat-val val-grey" id="stat-demo">2</div>
       </div>
       <div class="stat">
         <div class="stat-label">System Status</div>
-        <div class="stat-val" style="font-size:18px; padding-top:6px; color:#34d399;">ACTIVE</div>
+        <div class="stat-val" style="font-size:18px; padding-top:6px; color:#fb7185;">ERROR</div>
       </div>
     </section>
 
-    <h2>Next Upcoming Reels (Queue) <span class="h-count" id="cnt-ready">0</span></h2>
+    <h2>Next Upcoming Reels (Queue) <span class="h-count" id="cnt-ready">2</span></h2>
     <div id="upcoming-note"></div>
-    <div id="upcoming-list"><div class='empty'>No READY Reels in queue right now.</div></div>
+    <div id="upcoming-list">
+    <article class="card">
+      <div class="card-top">
+        <div class="meta-row">
+          <span class='order-pill'>NEXT #1</span>
+          <span class="chip">2026-12-13</span>
+          <span class="chip">Demo 3</span>
+          <span class="chip chip-cat">Indian Business &amp; Retail</span>
+        </div>
+        <span class="badge badge-amber">UPCOMING</span>
+      </div>
+      <h3 class="card-title">Retailers Body FRAI Seeks Rs 1,000 Minimum Order on Blinkit, Zepto &amp; Instamart</h3>
+      <div class="file-line">File: <code>QuickCommerce_1000_Rule_V3_Reel.mp4</code></div>
+      <div class='video-box'><iframe src='https://drive.google.com/file/d/1grc4yxgYXuBPhJrK6Wmw1-aulMTp-Noy/preview' loading='lazy' allow='autoplay; fullscreen' allowfullscreen></iframe></div><a class='open-link' href='https://drive.google.com/file/d/1grc4yxgYXuBPhJrK6Wmw1-aulMTp-Noy/view' target='_blank' rel='noopener'>Open video in Drive</a>
+      <details class="cap-box" open>
+        <summary>Caption &amp; Hashtags</summary>
+        <p class="caption-text">Kya ab Blinkit, Zepto aur Swiggy Instamart par ₹1,000 se kam ka order band hoga? Kirana dukandaron ke sangathan FRAI ne sarkar se demand ki hai kyunki FY26 mein in apps ne ₹1.02 Lakh Crore ke orders kiye. Aapki kya rai hai — Save Kirana ya No Limit? Comment karein!</p>
+        <p class='hashtags'>#Blinkit #Zepto #SwiggyInstamart #KiranaStores #IndianBusiness</p>
+      </details>
+    </article>
+    
+
+    <article class="card">
+      <div class="card-top">
+        <div class="meta-row">
+          <span class='order-pill'>NEXT #2</span>
+          <span class="chip">2026-12-13</span>
+          <span class="chip">Slot 3 (Afternoon Story)</span>
+          <span class="chip chip-cat">Smart Business Hacks &amp; Hidden Money Stories</span>
+        </div>
+        <span class="badge badge-amber">UPCOMING</span>
+      </div>
+      <h3 class="card-title">RBI ₹500/Day Bank Penalty Rule for Delayed Credit Card Closure (Beyond 7 Working Days)</h3>
+      <div class="file-line">File: <code>2026-12-13_Slot3_RBI_500_CreditCard_Rule.mp4</code></div>
+      <div class='video-box'><iframe src='https://drive.google.com/file/d/1N5BtTzaJ3mkUzvQvk3Vho9kexwDB10Pq/preview' loading='lazy' allow='autoplay; fullscreen' allowfullscreen></iframe></div><a class='open-link' href='https://drive.google.com/file/d/1N5BtTzaJ3mkUzvQvk3Vho9kexwDB10Pq/view' target='_blank' rel='noopener'>Open video in Drive</a>
+      <details class="cap-box" open>
+        <summary>Caption &amp; Hashtags</summary>
+        <p class="caption-text">Bank khud dega aapko ₹500 roz, bilkul free! Bas yeh RBI rule save kar lo. Agar aapke credit card ke saare dues ₹0 hain aur aap closure request daalte ho, toh bank ko 7 working days ke andar card band karna zaroori hai. RBI Master Directions ke hisaab se, 8vein din se har calendar day ki deri par bank ko aapko ₹500 penalty deni padegi — yani 10 din late hone par seedha ₹5,000! Bank aapko post ya branch aane par majboor nahi kar sakta — email, app ya website link se written request bhejein, reference number save rakhein, aur delay hone par cms.rbi.org.in par 100% free complaint karein. Is reel ko abhi SAVE karo aur apne credit card wale doston ko SHARE karo! Follow @RupeeDesk for daily smart money rules.</p>
+        <p class='hashtags'>#RBIRules #CreditCardIndia #PersonalFinanceIndia #SmartMoney #MoneyHacksIndia #BankingRights #RupeeDesk #IndianFinance</p>
+      </details>
+    </article>
+    </div>
 
     <h2>Already Uploaded Reels (History) <span class="h-count" id="cnt-posted">2</span></h2>
     <div id="posted-list">
@@ -240,6 +281,7 @@
       </div>
       <h3 class="card-title">Bengaluru AI Fintech Oolka Raises $45 Million Series B Just 7.5 Months After Series A</h3>
       <div class="file-line">File: <code>2026-12-13_Slot2_Oolka_45M_AI_Fintech.mp4</code></div>
+      <button type='button' class='play-btn' data-id='1drnOWh1t2Yc3XxV3QCgGkPCNQywAlnZq'>&#9654; Preview video</button><a class='open-link' href='https://drive.google.com/file/d/1drnOWh1t2Yc3XxV3QCgGkPCNQywAlnZq/view' target='_blank' rel='noopener'>Open video in Drive</a>
       <details class="cap-box" >
         <summary>Caption &amp; Hashtags</summary>
         <p class="caption-text">Sirf 7.5 mahine mein valuation rocket! Bengaluru ke 2 saal purane AI fintech startup Oolka ne Bessemer Venture Partners, Prosus, Accel, Lightspeed aur Z47 se $45 Million (~₹380 Cr) Series B funding uthayi hai. Oolka ka AI agent &#x27;Dhruva&#x27; aapki credit report ki galtiyan pakadta hai, loan interest rates review karta hai aur bekaar subscriptions cut karwata hai — company ke mutabik 15M+ users aur Nov 2026 mein 60M messages India ke dedicated GPU infra par handle hue! Kya aap apne loan aur credit score ke liye AI agent par bharosa karenge? Comment mein YES ya NO likhein! Follow @RupeeDesk for daily Indian startup updates.</p>
@@ -260,6 +302,7 @@
       </div>
       <h3 class="card-title">India-Canada CEPA Trade Deal Declared &quot;Done Deal&quot;: 27+ Agreements Worth C$10B &amp; Zero-Duty Export Access</h3>
       <div class="file-line">File: <code>2026-12-13_Slot1_India_Canada_CEPA_Deal.mp4</code></div>
+      <button type='button' class='play-btn' data-id='1i2fZWK2JY2T9gNAP7tHzyCR4V0PwIMc4'>&#9654; Preview video</button><a class='open-link' href='https://drive.google.com/file/d/1i2fZWK2JY2T9gNAP7tHzyCR4V0PwIMc4/view' target='_blank' rel='noopener'>Open video in Drive</a>
       <details class="cap-box" >
         <summary>Caption &amp; Hashtags</summary>
         <p class="caption-text">Aaj subah ki sabse badi business breaking news — India aur Canada ke beech CEPA mega trade deal pakki ho gayi hai! Commerce Minister Piyush Goyal ne ise &quot;done deal&quot; bataya hai, aur PM Modi ke Ottawa visit par 27+ commercial agreements (C$10 Billion tak) aage badhe hain. Indian aur Rajasthan ke textiles, gems &amp; engineering exporters ko Day 1 se 0% import duty access milega, aur 2030 tak bilateral trade target C$70 Billion! Kya yeh deal India ko next global export king banayegi? Comment mein YES ya NO likhein!</p>
@@ -268,8 +311,49 @@
     </article>
     </div>
 
-    <h2>Demo Reels <span class="h-count" id="cnt-demo">0</span></h2>
-    <div id="demo-list"><div class='empty'>No DEMO rows.</div></div>
+    <h2>Demo Reels <span class="h-count" id="cnt-demo">2</span></h2>
+    <div id="demo-list">
+    <article class="card">
+      <div class="card-top">
+        <div class="meta-row">
+          
+          <span class="chip">2026-12-13</span>
+          <span class="chip">Demo 1</span>
+          <span class="chip chip-cat">Indian Startups</span>
+        </div>
+        <span class="badge badge-grey">DEMO</span>
+      </div>
+      <h3 class="card-title">India Data Centre Funding Hits $1.6 Billion in 2026 (60x Jump)</h3>
+      <div class="file-line">File: <code>India_Data_Centre_Startup_Reel_Demo.mp4</code></div>
+      <button type='button' class='play-btn' data-id='1ciyUBTv-i7NcNle1X-Wprj5Um7eH3w0j'>&#9654; Preview video</button><a class='open-link' href='https://drive.google.com/file/d/1ciyUBTv-i7NcNle1X-Wprj5Um7eH3w0j/view' target='_blank' rel='noopener'>Open video in Drive</a>
+      <details class="cap-box" >
+        <summary>Caption &amp; Hashtags</summary>
+        <p class="caption-text">India ke data centres mein 2026 mein $1.6 Billion aaye — pichhle saal se 60x zyada! Lekin 97% paisa sirf 4 operators le gaye, aur cooling/power suppliers ko sirf $14M mile. Asli Make-in-India opportunity yahan chhupi hai!</p>
+        <p class='hashtags'>#IndianStartups #BusinessNewsIndia #DataCentre #MakeInIndia #StartupIndia</p>
+      </details>
+    </article>
+    
+
+    <article class="card">
+      <div class="card-top">
+        <div class="meta-row">
+          
+          <span class="chip">2026-12-13</span>
+          <span class="chip">Demo 2</span>
+          <span class="chip chip-cat">Indian Space-Tech</span>
+        </div>
+        <span class="badge badge-grey">DEMO</span>
+      </div>
+      <h3 class="card-title">India Crosses 450 Space Startups, Skyroot $1.1B Unicorn &amp; $44B Target</h3>
+      <div class="file-line">File: <code>India_SpaceTech_V2_HumanGrade_Reel.mp4</code></div>
+      <button type='button' class='play-btn' data-id='1FqKdX3M4y6N6nx7VWmx5FJaf5vGfLfdv'>&#9654; Preview video</button><a class='open-link' href='https://drive.google.com/file/d/1FqKdX3M4y6N6nx7VWmx5FJaf5vGfLfdv/view' target='_blank' rel='noopener'>Open video in Drive</a>
+      <details class="cap-box" >
+        <summary>Caption &amp; Hashtags</summary>
+        <p class="caption-text">6 saal pehle India mein 10 se kam private space startups the, aur aaj 450+! Skyroot Aerospace bana India ka pehla $1.1B space unicorn, aur 5 aur startups line mein hain. Target: 2033 tak $44B Space Economy!</p>
+        <p class='hashtags'>#SpaceTechIndia #ISRO #Skyroot #IndianStartups #UnicornIndia</p>
+      </details>
+    </article>
+    </div>
 
     <footer>Queue lists load live from a read-only Google Sheet in your browser; health checks are refreshed by GitHub Actions &bull; Read-only view (zero credentials or edit controls).</footer>
   </div>
