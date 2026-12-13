@@ -226,16 +226,20 @@ def render_card(item, badge_text, badge_class, order_label=""):
     caption = html.escape(item["caption"] or "No caption provided.")
     hashtags = html.escape(item["hashtags"] or "")
     preview = ""
-    if order_label:
-        m = re.search(r"/d/([A-Za-z0-9_-]+)", item.get("drive", "")) or re.search(r"[?&]id=([A-Za-z0-9_-]+)", item.get("drive", ""))
-        if m:
-            fid = m.group(1)
+    m = re.search(r"/d/([A-Za-z0-9_-]+)", item.get("drive", "")) or re.search(r"[?&]id=([A-Za-z0-9_-]+)", item.get("drive", ""))
+    if m:
+        fid = m.group(1)
+        if order_label:
             preview = (
                 "<div class='video-box'><iframe src='https://drive.google.com/file/d/" + fid +
                 "/preview' loading='lazy' allow='autoplay; fullscreen' allowfullscreen></iframe></div>"
-                "<a class='open-link' href='https://drive.google.com/file/d/" + fid +
-                "/view' target='_blank' rel='noopener'>Open video in Drive</a>"
             )
+        else:
+            preview = "<button type='button' class='play-btn' data-id='" + fid + "'>&#9654; Preview video</button>"
+        preview += (
+            "<a class='open-link' href='https://drive.google.com/file/d/" + fid +
+            "/view' target='_blank' rel='noopener'>Open video in Drive</a>"
+        )
     prefix = f"<span class='order-pill'>{html.escape(order_label)}</span>" if order_label else ""
 
     return f"""
@@ -434,6 +438,8 @@ def render_html(google_ok, google_msg, buffer_ok, buffer_msg, last_upload_status
     .val-grey {{ color: #cbd5e1; }}
     .video-box {{ max-width: 240px; aspect-ratio: 9 / 16; margin: 0 0 10px; border-radius: 10px; overflow: hidden; background: #000; }}
     .video-box iframe {{ width: 100%; height: 100%; border: 0; }}
+    .play-btn {{ display: block; margin: 0 0 10px; padding: 8px 14px; font-size: 13px; font-weight: 700; color: #e2e8f0; background: #1a2740; border: 1px solid #334155; border-radius: 8px; cursor: pointer; }}
+    .h-count {{ display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 999px; font-size: 12px; background: #1a2740; color: #cbd5e1; }}
     .open-link {{ display: inline-block; font-size: 12px; color: #60a5fa; margin: 0 0 10px; }}
     .live-line {{ font-size: 12px; color: var(--muted); margin: -6px 0 12px; }}
     .live-line.live-ok {{ color: #34d399; }}
@@ -539,14 +545,14 @@ def render_html(google_ok, google_msg, buffer_ok, buffer_msg, last_upload_status
       </div>
     </section>
 
-    <h2>Next Upcoming Reels (Queue)</h2>
+    <h2>Next Upcoming Reels (Queue) <span class="h-count" id="cnt-ready">{len(upcoming_all)}</span></h2>
     <div id="upcoming-note">{extra_note}</div>
     <div id="upcoming-list">{upcoming_html}</div>
 
-    <h2>Already Uploaded Reels (History)</h2>
+    <h2>Already Uploaded Reels (History) <span class="h-count" id="cnt-posted">{len(posted_all)}</span></h2>
     <div id="posted-list">{posted_html}</div>
 
-    <h2>Demo Rows</h2>
+    <h2>Demo Reels <span class="h-count" id="cnt-demo">{len(demo_all)}</span></h2>
     <div id="demo-list">{demo_html}</div>
 
     <footer>Queue lists load live from a read-only Google Sheet in your browser; health checks are refreshed by GitHub Actions &bull; Read-only view (zero credentials or edit controls).</footer>

@@ -93,15 +93,28 @@
   }
 
   // Embedded Drive player (only works if the file/folder is shared "Anyone with the link").
-  function preview(link) {
+  function playerHtml(id) {
+    return "<div class='video-box'><iframe src='https://drive.google.com/file/d/" + id +
+      "/preview' loading='lazy' allow='autoplay; fullscreen' allowfullscreen></iframe></div>";
+  }
+
+  // eager=true (upcoming): player shown directly. Otherwise a tap-to-load button
+  // (keeps the page light when many Reels are listed).
+  function preview(link, eager) {
     var m = /\/d\/([A-Za-z0-9_-]+)/.exec(link || "") || /[?&]id=([A-Za-z0-9_-]+)/.exec(link || "");
     if (!m) return "";
     var id = m[1];
-    return "<div class='video-box'><iframe src='https://drive.google.com/file/d/" + id +
-      "/preview' loading='lazy' allow='autoplay; fullscreen' allowfullscreen></iframe></div>" +
+    return (eager ? playerHtml(id) : "<button type='button' class='play-btn' data-id='" + id + "'>\u25b6 Preview video</button>") +
       "<a class='open-link' href='https://drive.google.com/file/d/" + id +
       "/view' target='_blank' rel='noopener'>Open video in Drive</a>";
   }
+
+  document.addEventListener("click", function (e) {
+    var b = e.target && e.target.closest ? e.target.closest(".play-btn") : null;
+    if (!b) return;
+    var id = b.getAttribute("data-id") || "";
+    if (/^[A-Za-z0-9_-]+$/.test(id)) b.outerHTML = playerHtml(id);
+  });
 
   function card(item, badgeText, badgeClass, orderLabel) {
     var prefix = orderLabel ? "<span class='order-pill'>" + esc(orderLabel) + "</span>" : "";
@@ -113,7 +126,7 @@
       "<span class='badge " + badgeClass + "'>" + esc(badgeText) + "</span></div>" +
       "<h3 class='card-title'>" + esc(item.title || item.filename || "Untitled Reel") + "</h3>" +
       "<div class='file-line'>File: <code>" + esc(item.filename || "-") + "</code></div>" +
-      (orderLabel ? preview(item.drive) : "") +
+      preview(item.drive, !!orderLabel) +
       "<details class='cap-box'" + (orderLabel ? " open" : "") + "><summary>Caption &amp; Hashtags</summary>" +
       "<p class='caption-text'>" + esc(item.caption || "No caption provided.") + "</p>" +
       (item.hashtags ? "<p class='hashtags'>" + esc(item.hashtags) + "</p>" : "") +
@@ -127,6 +140,9 @@
     $("stat-ready").textContent = d.ready.length;
     $("stat-posted").textContent = d.posted.length;
     $("stat-demo").textContent = d.demo.length;
+    $("cnt-ready").textContent = d.ready.length;
+    $("cnt-posted").textContent = d.posted.length;
+    $("cnt-demo").textContent = d.demo.length;
 
     $("upcoming-list").innerHTML = ready.length
       ? ready.slice(0, NEXT_LIMIT).map(function (it, i) { return card(it, "UPCOMING", "badge-amber", "NEXT #" + (i + 1)); }).join("")
