@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import sys
 import time
 import gspread
 import requests
@@ -30,13 +31,14 @@ def request_with_retry(method, url, retries=3, backoff=5, **kwargs):
     raise RuntimeError(f"HTTP request failed after {retries} retries: {last_err}")
 
 
-def buffer_graphql(api_key, query, variables=None, timeout=60):
+def buffer_graphql(api_key, query, variables=None, timeout=60, retries=3):
     payload = {"query": query}
     if variables is not None:
         payload["variables"] = variables
     resp = request_with_retry(
         "POST",
         BUFFER_API_URL,
+        retries=retries,
         headers={
             "Content-Type": "application/json",
             "Authorization": f"Bearer {api_key}",
@@ -222,7 +224,26 @@ def build_caption(caption_text, hashtags):
     return full
 
 
-def publish_reel_via_buffer(api_key, channel_id, video_url, caption):
+POLL_INTERVAL_SECONDS = 10
+POLL_ATTEMPTS = 36  # 36 x 10s = 6 minutes
+
+POST_STATUS_QUERY = """
+query GetPostStatus($id: PostId!) {
+  post(input: { id: $id }) {
+    id
+    status
+    sentAt
+    externalLink
+    error {
+      message
+    }
+  }
+}
+"""
+
+
+def create_buffer_post(api_key, channel_id, video_url, caption):
+    """Create the Buffer post. Raises if (and only if) no post was created."""
     create_mutation = """
     mutation CreateInstagramReel($input: CreatePostInput!) {
       createPost(input: $input) {
@@ -260,7 +281,11 @@ def publish_reel_via_buffer(api_key, channel_id, video_url, caption):
         },
     }
 
-    data = buffer_graphql(api_key, create_mutation, {"input": post_input}, timeout=60)
+    # retries=1: createPost is NOT idempotent. Re-sending after a lost response
+    # could create the same Reel twice, so never auto-retry it.
+    data = buffer_graphql(
+        api_key, create_mutation, {"input": post_input}, timeout=60, retries=1
+    )
     result = data.get("createPost", {})
     if "message" in result:
         raise RuntimeError(f"Buffer createPost failed: {result['message']}")
@@ -268,48 +293,127 @@ def publish_reel_via_buffer(api_key, channel_id, video_url, caption):
     post = result.get("post")
     if not post or not post.get("id"):
         raise RuntimeError(f"Unexpected Buffer createPost response: {result}")
+    return post
 
-    post_id = post["id"]
-    print(f"Buffer post created (ID: {post_id}, initial status: {post.get('status')}). Polling publish status...")
 
-    poll_query = """
-    query GetPostStatus($id: PostId!) {
-      post(input: { id: $id }) {
-        id
-        status
-        sentAt
-        externalLink
-        error {
-          message
-        }
-      }
-    }
+def fetch_post_state(api_key, post_id):
+    """Return ('sent'|'error'|'pending', detail) for a Buffer post id."""
+    data = buffer_graphql(api_key, POST_STATUS_QUERY, {"id": post_id}, timeout=30)
+    pinfo = data.get("post") or {}
+    status = str(pinfo.get("status", "")).lower()
+    if status == "sent":
+        return "sent", pinfo.get("externalLink") or "check Instagram"
+    if status == "error":
+        msg = (pinfo.get("error") or {}).get("message", "Unknown Buffer publish error")
+        return "error", msg
+    return "pending", status or "unknown"
+
+
+def wait_for_publish(api_key, post_id):
+    """Poll Buffer. Returns (outcome, detail); outcome is 'sent', 'error' or 'timeout'.
+
+    Only Buffer's own 'sent' status counts as confirmed. Transient API/network errors
+    while polling never abort the wait, and never count as confirmation.
     """
-    for attempt in range(1, 37):
-        time.sleep(10)
+    for attempt in range(1, POLL_ATTEMPTS + 1):
+        time.sleep(POLL_INTERVAL_SECONDS)
         try:
-            poll_data = buffer_graphql(api_key, poll_query, {"id": post_id}, timeout=30)
-            pinfo = poll_data.get("post") or {}
-            status = str(pinfo.get("status", "")).lower()
-            print(f"Poll {attempt}/36 -> status={status}")
-            if status == "sent":
-                print(
-                    f"Reel published live via Buffer! Link: {pinfo.get('externalLink') or 'check Instagram'}"
-                )
-                return post_id, True
-            if status == "error":
-                err_msg = (pinfo.get("error") or {}).get("message", "Unknown Buffer publish error")
-                raise RuntimeError(f"Buffer publishing failed: {err_msg}")
-        except RuntimeError:
-            raise
+            outcome, detail = fetch_post_state(api_key, post_id)
         except Exception as err:
-            print(f"Poll {attempt}/36 warning: {err}")
+            print(f"Poll {attempt}/{POLL_ATTEMPTS} warning: {err}")
+            continue
+        print(f"Poll {attempt}/{POLL_ATTEMPTS} -> {outcome} ({detail})")
+        if outcome in ("sent", "error"):
+            return outcome, detail
+    return "timeout", "still processing after 6 minutes"
 
-    print(
-        "Warning: Buffer is still processing the Reel after 6 minutes. "
-        "Leaving Drive link readable temporarily so Buffer can finish publishing."
-    )
-    return post_id, False
+
+def set_status(ws, row_idx, status_col, value):
+    """Write a status cell with a couple of retries (Sheets API can hiccup)."""
+    last_err = None
+    for attempt in range(1, 4):
+        try:
+            ws.update_cell(row_idx, status_col + 1, value)
+            return
+        except Exception as err:
+            last_err = err
+            print(f"Sheet update attempt {attempt}/3 failed: {err}")
+            time.sleep(3 * attempt)
+    raise RuntimeError(f"Could not write status '{value}' to row {row_idx}: {last_err}")
+
+
+def revoke_public_permissions(drive, file_id):
+    try:
+        perms = drive.permissions().list(
+            fileId=file_id, fields="permissions(id,type)"
+        ).execute()
+        for p in perms.get("permissions", []):
+            if p.get("type") == "anyone":
+                drive.permissions().delete(fileId=file_id, permissionId=p["id"]).execute()
+        print("Temporary public Drive permission removed.")
+    except Exception as err:
+        print(f"Warning: could not remove temporary public permission: {err}")
+
+
+def move_to_posted(drive, file_id, posted_folder):
+    if not posted_folder:
+        return
+    try:
+        meta = drive.files().get(fileId=file_id, fields="parents").execute()
+        prev_parents = ",".join(meta.get("parents", []))
+        drive.files().update(
+            fileId=file_id,
+            addParents=posted_folder["id"],
+            removeParents=prev_parents,
+            fields="id, parents",
+        ).execute()
+        print("Moved MP4 file into Posted subfolder.")
+    except Exception as err:
+        print(f"Warning: Reel is POSTED, but moving MP4 to Posted failed: {err}")
+
+
+def reconcile_timeouts(api_key, drive, ws, rows, cols, queue_folder_id, posted_folder):
+    """Resolve rows left as 'TIMEOUT:<post_id>' by an earlier run.
+
+    A Reel only becomes POSTED here if Buffer now reports 'sent'. If Buffer reports
+    an error the row becomes FAILED. Otherwise it stays TIMEOUT and is checked again
+    on the next run. Returns True if any row changed.
+    """
+    changed = False
+    for idx, row in enumerate(rows[1:], start=2):
+        status_raw = get_cell(row, cols["status"])
+        if not status_raw.upper().startswith("TIMEOUT:"):
+            continue
+        post_id = status_raw.split(":", 1)[1].strip()
+        if not post_id:
+            continue
+        try:
+            outcome, detail = fetch_post_state(api_key, post_id)
+        except Exception as err:
+            print(f"Row {idx}: could not check TIMEOUT post {post_id} yet: {err}")
+            continue
+        file_id = extract_file_id(
+            get_cell(row, cols["drive_link"]),
+            drive,
+            get_cell(row, cols["filename"]),
+            queue_folder_id,
+        )
+        if outcome == "sent":
+            print(f"Row {idx}: earlier TIMEOUT post {post_id} is now confirmed sent.")
+            set_status(ws, idx, cols["status"], "POSTED")
+            if file_id:
+                revoke_public_permissions(drive, file_id)
+                move_to_posted(drive, file_id, posted_folder)
+            changed = True
+        elif outcome == "error":
+            print(f"Row {idx}: earlier TIMEOUT post {post_id} failed in Buffer: {detail}")
+            set_status(ws, idx, cols["status"], "FAILED")
+            if file_id:
+                revoke_public_permissions(drive, file_id)
+            changed = True
+        else:
+            print(f"Row {idx}: post {post_id} still pending in Buffer ({detail}).")
+    return changed
 
 
 def main():
@@ -349,6 +453,13 @@ def main():
         return
 
     cols = resolve_column_indices(rows[0])
+
+    # Settle any Reel left in TIMEOUT by a previous run before picking the next one.
+    if reconcile_timeouts(
+        api_key, drive, ws, rows, cols, queue_folder["id"], posted_folder
+    ):
+        rows = ws.get_all_values()
+
     target_row_idx = None
     target_row = None
 
@@ -382,36 +493,67 @@ def main():
     ).execute()
     perm_id = perm["id"]
 
-    published_confirmed = False
+    def drop_temp_permission():
+        try:
+            drive.permissions().delete(fileId=file_id, permissionId=perm_id).execute()
+            print("Temporary public Drive permission removed.")
+        except Exception as err:
+            print(f"Warning: could not remove temporary permission: {err}")
+
+    # Stage 1: create the Buffer post. If this raises, NO post exists: the row stays
+    # READY (nothing was marked) and the next run can retry it safely.
     try:
         direct_url = verify_direct_video_url(file_id)
-        _, published_confirmed = publish_reel_via_buffer(
-            api_key, channel_id, direct_url, full_caption
-        )
-    finally:
-        if published_confirmed:
-            try:
-                drive.permissions().delete(fileId=file_id, permissionId=perm_id).execute()
-                print("Temporary public Drive permission removed.")
-            except Exception as err:
-                print(f"Warning: could not remove temporary permission: {err}")
+        post = create_buffer_post(api_key, channel_id, direct_url, full_caption)
+    except Exception:
+        drop_temp_permission()
+        raise
 
-    ws.update_cell(target_row_idx, cols["status"] + 1, "POSTED")
-    print(f"Row {target_row_idx} marked as POSTED in Reels_Topic_Tracker.")
+    post_id = post["id"]
+    print(
+        f"Buffer post created (ID: {post_id}, initial status: {post.get('status')}). "
+        "Polling publish status..."
+    )
 
-    if posted_folder:
+    # Stage 2: a post now exists in Buffer. From here the row must NEVER stay READY
+    # (the next run would post a duplicate) and must NEVER become POSTED unless
+    # Buffer confirms it.
+    try:
+        outcome, detail = wait_for_publish(api_key, post_id)
+    except BaseException:
+        # Unexpected crash (e.g. cancellation) after the post was created.
         try:
-            meta = drive.files().get(fileId=file_id, fields="parents").execute()
-            prev_parents = ",".join(meta.get("parents", []))
-            drive.files().update(
-                fileId=file_id,
-                addParents=posted_folder["id"],
-                removeParents=prev_parents,
-                fields="id, parents",
-            ).execute()
-            print("Moved MP4 file into Posted subfolder.")
-        except Exception as err:
-            print(f"Warning: Reel is POSTED, but moving MP4 to Posted failed: {err}")
+            set_status(ws, target_row_idx, cols["status"], f"TIMEOUT:{post_id}")
+        finally:
+            raise
+
+    if outcome == "sent":
+        print(f"Reel published live via Buffer! Link: {detail}")
+        drop_temp_permission()
+        set_status(ws, target_row_idx, cols["status"], "POSTED")
+        print(f"Row {target_row_idx} marked as POSTED in Reels_Topic_Tracker.")
+        move_to_posted(drive, file_id, posted_folder)
+        return
+
+    if outcome == "error":
+        drop_temp_permission()
+        set_status(ws, target_row_idx, cols["status"], "FAILED")
+        print(f"Row {target_row_idx} marked FAILED. Buffer error: {detail}")
+        print(f"::error::Buffer publishing failed for row {target_row_idx}: {detail}")
+        sys.exit(1)
+
+    # outcome == "timeout": Buffer has not confirmed. Keep the Drive link readable so
+    # Buffer can still finish fetching the video, and record the post id so the next
+    # run can confirm it (-> POSTED) or fail it (-> FAILED) instead of guessing.
+    set_status(ws, target_row_idx, cols["status"], f"TIMEOUT:{post_id}")
+    print(
+        f"Row {target_row_idx} marked TIMEOUT:{post_id} (NOT POSTED). "
+        "It will be re-checked automatically on the next run."
+    )
+    print(
+        f"::warning::Buffer did not confirm publication of row {target_row_idx} within 6 minutes. "
+        f"Status set to TIMEOUT:{post_id}; will be reconciled on the next run."
+    )
 
 
 if __name__ == "__main__":

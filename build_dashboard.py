@@ -146,11 +146,11 @@ def check_buffer_health():
 def check_google_and_fetch_reels():
     raw_json = os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON", "").strip()
     if not raw_json:
-        return False, "GOOGLE_SERVICE_ACCOUNT_JSON secret is missing.", [], []
+        return False, "GOOGLE_SERVICE_ACCOUNT_JSON secret is missing.", [], [], {}
     try:
         creds_info = json.loads(raw_json)
     except Exception:
-        return False, "GOOGLE_SERVICE_ACCOUNT_JSON is invalid JSON (check curly brackets { ... }).", [], []
+        return False, "GOOGLE_SERVICE_ACCOUNT_JSON is invalid JSON (check curly brackets { ... }).", [], [], {}
 
     try:
         creds = Credentials.from_service_account_info(creds_info, scopes=SCOPES)
@@ -161,7 +161,7 @@ def check_google_and_fetch_reels():
             drive, "Auto_Reels_Queue", mime_type="application/vnd.google-apps.folder"
         )
         if not queue_folder:
-            return False, "Google JSON valid, but 'Auto_Reels_Queue' folder not found or not shared with service account.", [], []
+            return False, "Google JSON valid, but 'Auto_Reels_Queue' folder not found or not shared with service account.", [], [], {}
 
         sheet_file = find_drive_item(
             drive,
@@ -170,13 +170,15 @@ def check_google_and_fetch_reels():
             parent_id=queue_folder["id"],
         )
         if not sheet_file:
-            return False, "'Reels_Topic_Tracker' Google Sheet not found inside Auto_Reels_Queue.", [], []
+            return False, "'Reels_Topic_Tracker' Google Sheet not found inside Auto_Reels_Queue.", [], [], {}
 
         ws = gc.open_by_key(sheet_file["id"]).worksheet("Reels_Log")
         rows = ws.get_all_values()
 
         upcoming = []
         posted = []
+        demo = []
+        attention = 0
         if len(rows) >= 2:
             cols = resolve_columns(rows[0])
             for row in rows[1:]:
@@ -195,10 +197,20 @@ def check_google_and_fetch_reels():
                     upcoming.append(item)
                 elif status == "POSTED":
                     posted.append(item)
+                elif status == "DEMO":
+                    demo.append(item)
+                elif status.startswith("TIMEOUT") or status == "FAILED":
+                    attention += 1
 
-        return True, "ACTIVE — Google Drive & Reels_Topic_Tracker synced", upcoming, posted
+        return (
+            True,
+            "ACTIVE — Google Drive & Reels_Topic_Tracker synced",
+            upcoming,
+            posted,
+            {"demo": demo, "attention": attention},
+        )
     except Exception as err:
-        return False, f"Google Drive/Sheets error: {err}", [], []
+        return False, f"Google Drive/Sheets error: {err}", [], [], {}
 
 
 def render_card(item, badge_text, badge_class, order_label=""):
@@ -233,9 +245,10 @@ def render_card(item, badge_text, badge_class, order_label=""):
     """
 
 
-def render_html(google_ok, google_msg, buffer_ok, buffer_msg, last_upload_status, upcoming_all, posted_all, updated_ist):
+def render_html(google_ok, google_msg, buffer_ok, buffer_msg, last_upload_status, upcoming_all, posted_all, updated_ist, demo_all=None, attention=0):
+    demo_all = demo_all or []
     upload_ok = (last_upload_status != "failure")
-    all_ok = google_ok and buffer_ok and upload_ok
+    all_ok = google_ok and buffer_ok and upload_ok and attention == 0
 
     if all_ok:
         banner_cls = "banner-ok"
@@ -251,6 +264,8 @@ def render_html(google_ok, google_msg, buffer_ok, buffer_msg, last_upload_status
             reasons.append(f"Buffer: {buffer_msg}")
         if not upload_ok:
             reasons.append("Last scheduled Reel upload job failed — check GitHub Actions logs.")
+        if attention:
+            reasons.append(f"{attention} Reel(s) marked TIMEOUT/FAILED in Reels_Log — check the sheet.")
         banner_sub = " | ".join(reasons)
 
     g_pill_cls = "pill-ok" if google_ok else "pill-err"
@@ -276,6 +291,11 @@ def render_html(google_ok, google_msg, buffer_ok, buffer_msg, last_upload_status
         )
     else:
         posted_html = "<div class='empty'>No Reels uploaded yet.</div>"
+
+    if demo_all:
+        demo_html = "\n".join(render_card(item, "DEMO", "badge-grey") for item in demo_all[:10])
+    else:
+        demo_html = "<div class='empty'>No DEMO rows.</div>"
 
     extra_note = ""
     if len(upcoming_all) > 3:
@@ -365,6 +385,9 @@ def render_html(google_ok, google_msg, buffer_ok, buffer_msg, last_upload_status
     @media (max-width: 560px) {{
       .health-grid {{ grid-template-columns: 1fr; }}
     }}
+    @media (min-width: 700px) {{
+      .stats {{ grid-template-columns: repeat(4, 1fr); }}
+    }}
     .health-card {{
       background: var(--surface);
       border: 1px solid var(--border);
@@ -378,7 +401,7 @@ def render_html(google_ok, google_msg, buffer_ok, buffer_msg, last_upload_status
     .hc-msg {{ font-size: 12px; color: var(--muted); word-break: break-word; }}
     .stats {{
       display: grid;
-      grid-template-columns: repeat(3, 1fr);
+      grid-template-columns: repeat(2, 1fr);
       gap: 10px;
       margin-bottom: 24px;
     }}
@@ -392,6 +415,10 @@ def render_html(google_ok, google_msg, buffer_ok, buffer_msg, last_upload_status
     .stat-val {{ font-size: 26px; font-weight: 800; margin-top: 4px; }}
     .val-amber {{ color: var(--amber); }}
     .val-green {{ color: var(--green); }}
+    .val-grey {{ color: #cbd5e1; }}
+    .live-line {{ font-size: 12px; color: var(--muted); margin: -6px 0 12px; }}
+    .live-line.live-ok {{ color: #34d399; }}
+    .badge-grey {{ background: rgba(148, 163, 184, 0.14); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.35); }}
     h2 {{
       font-size: 16px;
       text-transform: uppercase;
@@ -472,14 +499,20 @@ def render_html(google_ok, google_msg, buffer_ok, buffer_msg, last_upload_status
       </div>
     </section>
 
+    <div class="live-line" id="live-status">Queue data: showing snapshot from {html.escape(updated_ist)} IST (loading live sheet&hellip;)</div>
+
     <section class="stats">
       <div class="stat">
         <div class="stat-label">Up Next (Ready)</div>
-        <div class="stat-val val-amber">{len(upcoming_all)}</div>
+        <div class="stat-val val-amber" id="stat-ready">{len(upcoming_all)}</div>
       </div>
       <div class="stat">
         <div class="stat-label">Total Posted</div>
-        <div class="stat-val val-green">{len(posted_all)}</div>
+        <div class="stat-val val-green" id="stat-posted">{len(posted_all)}</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Demo</div>
+        <div class="stat-val val-grey" id="stat-demo">{len(demo_all)}</div>
       </div>
       <div class="stat">
         <div class="stat-label">System Status</div>
@@ -488,21 +521,25 @@ def render_html(google_ok, google_msg, buffer_ok, buffer_msg, last_upload_status
     </section>
 
     <h2>Next Upcoming Reels (Queue)</h2>
-    {extra_note}
-    {upcoming_html}
+    <div id="upcoming-note">{extra_note}</div>
+    <div id="upcoming-list">{upcoming_html}</div>
 
     <h2>Already Uploaded Reels (History)</h2>
-    {posted_html}
+    <div id="posted-list">{posted_html}</div>
 
-    <footer>Auto-generated by GitHub Actions &bull; Read-only status view (zero credentials or edit controls).</footer>
+    <h2>Demo Rows</h2>
+    <div id="demo-list">{demo_html}</div>
+
+    <footer>Queue lists load live from a read-only Google Sheet in your browser; health checks are refreshed by GitHub Actions &bull; Read-only view (zero credentials or edit controls).</footer>
   </div>
+  <script src="live.js"></script>
 </body>
 </html>
 """
 
 
 def main():
-    google_ok, google_msg, upcoming, posted = check_google_and_fetch_reels()
+    google_ok, google_msg, upcoming, posted, extra = check_google_and_fetch_reels()
     buffer_ok, buffer_msg = check_buffer_health()
     last_upload_status = os.environ.get("UPLOAD_STEP_OUTCOME", "success").strip().lower()
 
@@ -519,6 +556,8 @@ def main():
                 upcoming,
                 posted,
                 now_ist,
+                extra.get("demo", []),
+                extra.get("attention", 0),
             )
         )
 

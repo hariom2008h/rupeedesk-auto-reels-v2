@@ -5,12 +5,15 @@
    - Reads the oldest `READY` row from Google Sheet `Reels_Topic_Tracker` (`Reels_Log` tab) inside Google Drive folder `Auto_Reels_Queue`.
    - Publishes the MP4 as an Instagram Reel via **Buffer GraphQL API** (`https://api.buffer.com`) with `isAiGenerated: true` (compliant with Instagram's Dec 2, 2026 AI label rule).
    - Polls Buffer until `status == "sent"`, revokes the temporary public Drive link, marks the Sheet row `POSTED`, moves the MP4 to `Auto_Reels_Queue/Posted/`, and refreshes the read-only dashboard.
+   - **A row is `POSTED` only after Buffer confirms `sent`.** If Buffer does not confirm within 6 minutes the row becomes `TIMEOUT:<buffer_post_id>` (never READY, never POSTED); the next run re-checks it and turns it into `POSTED` (confirmed) or `FAILED` (Buffer error). A Buffer-reported error marks the row `FAILED` and fails the workflow. A row stays `READY` only if Buffer never created a post.
 2. **Live Read-Only Status Dashboard (`build_dashboard.py` + `update_dashboard.yml` + GitHub Pages):**
    - Generates a fast, mobile/Chrome-friendly static page at `docs/index.html`.
    - Shows:
      - **Next 3 Upcoming Reels (`READY`)**: Date, Slot, Category, Title, Filename, full Caption & Hashtags.
      - **Already Uploaded Reels (`POSTED`)**: Latest 25 uploaded Reels with Date, Slot, Title, and Caption.
-   - Strictly **read-only**: zero edit buttons, zero Google Drive links exposed, zero credentials in HTML.
+   - Strictly **read-only**: zero edit buttons, zero credentials in HTML.
+   - **Live queue:** `docs/live.js` runs in the visitor's browser, reads the `Reels_Log` tab through the public read-only Google Sheet CSV (`.../gviz/tq?tqx=out:csv&headers=1&sheet=Reels_Log`, sheet must stay *Anyone with the link: Viewer*) and shows live READY / POSTED / DEMO counts and rows (refresh every 2 min). If the fetch fails, the static snapshot written by `build_dashboard.py` stays visible. Health banner (Google/Buffer) is still build-time.
+   - Note: the spreadsheet ID is visible in `docs/live.js` (public repo); anyone with it can read the shared sheet (all tabs).
 
 ## 2. Why Public Repo Is Safe (And Better) Here
 - On GitHub Free, **GitHub Pages** requires a **Public** repository (and Public repos also get **unlimited GitHub Actions minutes**).
@@ -28,3 +31,23 @@
    - Run **Test Buffer Connection & List Channels** -> verify green checkmark & Instagram channel `Status: OK`.
    - Run **Update Read-Only Dashboard** -> open `https://<username>.github.io/<repo-name>/` in Chrome and bookmark it!
    - Ensure 1 test Reel has `Status = READY` in `Reels_Topic_Tracker`, then run **Auto Post Reels to Instagram (Buffer)** -> verify it posts live to Instagram and moves to `Already Uploaded Reels` on your dashboard!
+
+## 4. Schedules (UTC, off-peak minutes on purpose)
+GitHub drops/delays cron runs on busy minutes (`:00`, `:30`), so everything runs at `:07`/`:37` UTC.
+| Workflow | Cron (UTC) | IST |
+|---|---|---|
+| `post_reels.yml` | `37 3,8,11,13,17 * * *` | 9:07 AM, 2:07 PM, 5:07 PM, 7:07 PM, 11:07 PM |
+| `update_dashboard.yml` | `7 */4 * * *` | every 4 h at :37 IST |
+| `keepalive.yml` | `7 4 1,25 * *` | 1st & 25th, 9:37 AM |
+
+- `post_reels.yml` uses `concurrency: post-instagram-reel` (cancel-in-progress false): two triggers never run at once.
+- A **duplicate-trigger guard** skips a run if another run of the same workflow finished successfully in the last 45 min (slots are >= 2 h apart). Manual tests: run with input `force = true` to bypass.
+- All workflows push via `scripts/git_push_retry.sh` (`git pull --rebase --autostash` + retry loop) so concurrent commits cannot break a run.
+
+## 5. Optional exact-time trigger (cron-job.org) — recommended while away
+GitHub free-tier cron can still be late. Add a free cron-job.org job per slot (timezone Asia/Kolkata, 7:07 / 14:07 / 17:07 / 19:07 / 23:07 or whatever you want):
+- URL: `https://api.github.com/repos/hariom2008h/rupeedesk-auto-reels-v2/actions/workflows/post_reels.yml/dispatches`
+- Method `POST`, body `{"ref":"main"}`
+- Headers: `Authorization: Bearer <fine-grained PAT>`, `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`, `Content-Type: application/json`
+- PAT: fine-grained, only this repo, permission **Actions: Read and write** (nothing else), with an expiry longer than your trip.
+- Keep the GitHub cron as backup: the guard + concurrency make double triggers harmless.

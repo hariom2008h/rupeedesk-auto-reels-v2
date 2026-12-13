@@ -2,13 +2,14 @@ name: Update Read-Only Dashboard
 
 on:
   schedule:
-    # Refreshes dashboard & checks Google + Buffer health every 4 hours
-    - cron: '15 */4 * * *'
+    # Every 4 hours at :07 UTC (off-peak minute). The page itself reads the live
+    # Google Sheet in the browser; this job refreshes the static fallback + health check.
+    - cron: '7 */4 * * *'
   workflow_dispatch:
 
 concurrency:
   group: update-reels-dashboard
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -16,9 +17,12 @@ permissions:
 jobs:
   refresh-dashboard:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -40,4 +44,4 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add docs/index.html
           git diff --staged --quiet || git commit -m "Sync read-only Reels dashboard & health status"
-          git push
+          bash scripts/git_push_retry.sh main
