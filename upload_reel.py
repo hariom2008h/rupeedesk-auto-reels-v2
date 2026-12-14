@@ -22,6 +22,18 @@ class RowError(RuntimeError):
     """This specific row/file/media is bad (not a temporary or account-wide problem)."""
 
 
+TRANSIENT_HINTS = (
+    "outage", "retry", "try again", "temporar", "unavailable", "rate limit",
+    "timed out", "timeout", "something went wrong", "internal error", "service error",
+)
+
+
+def looks_transient(message):
+    """Buffer/Meta errors that say 'outage / retry later' are not the Reel's fault."""
+    m = str(message or "").lower()
+    return any(h in m for h in TRANSIENT_HINTS)
+
+
 def request_with_retry(method, url, retries=3, backoff=5, **kwargs):
     last_err = None
     for attempt in range(1, retries + 1):
@@ -470,8 +482,8 @@ def classify_error(err):
 def post_one_row(api_key, channel_id, drive, ws, cols, row_idx, row, queue_folder_id, posted_folder):
     """Try to post a single READY row.
 
-    Returns 'posted', 'timeout' or 'failed' (Buffer reported a publish error; row already
-    marked FAILED). Raises on anything that happened BEFORE a Buffer post existed; the
+    Returns (outcome, detail) with outcome 'posted', 'timeout' or 'failed' (Buffer reported
+    a publish error; row already marked FAILED). Raises on anything that happened BEFORE a Buffer post existed; the
     caller decides (RowError/HTTP 400/403/404 -> FAILED, everything else -> stay READY).
     """
     filename = get_cell(row, cols["filename"])
@@ -526,13 +538,17 @@ def post_one_row(api_key, channel_id, drive, ws, cols, row_idx, row, queue_folde
         set_status(ws, row_idx, cols["status"], "POSTED")
         print(f"Row {row_idx} marked as POSTED in Reels_Topic_Tracker.")
         move_to_posted(drive, file_id, posted_folder)
-        return "posted"
+        return "posted", detail
 
     if outcome == "error":
         drop_temp_permission()
+        if looks_transient(detail):
+            # Buffer says the post did not go out because of an outage / temporary problem.
+            # Nothing was published, so the row stays READY and is retried at the next slot.
+            raise RuntimeError(f"Buffer reported a temporary error: {detail}")
         set_status(ws, row_idx, cols["status"], "FAILED")
         print(f"::error::Row {row_idx} marked FAILED. Buffer error: {detail}")
-        return "failed"
+        return "failed", detail
 
     # timeout: not confirmed. Keep the Drive link readable so Buffer can finish fetching
     # the video; record the post id so the next run can confirm or fail it.
@@ -541,7 +557,7 @@ def post_one_row(api_key, channel_id, drive, ws, cols, row_idx, row, queue_folde
         f"::warning::Buffer did not confirm publication of row {row_idx} within 6 minutes. "
         f"Status set to TIMEOUT:{post_id} (NOT POSTED); it will be reconciled on the next run."
     )
-    return "timeout"
+    return "timeout", detail
 
 
 def main():
@@ -598,6 +614,7 @@ def main():
         return
 
     failed_rows = []
+    buffer_errors = {}  # same Buffer error on 2+ rows = systemic, not the Reels' fault
     finished = False  # True once one Reel was posted (or is pending confirmation)
 
     for row_idx, row in ready_rows:  # oldest first
@@ -610,7 +627,7 @@ def main():
 
         print(f"--- Trying READY row {row_idx} ---")
         try:
-            outcome = post_one_row(
+            outcome, detail = post_one_row(
                 api_key, channel_id, drive, ws, cols, row_idx, row,
                 queue_folder["id"], posted_folder,
             )
@@ -628,6 +645,17 @@ def main():
 
         if outcome == "failed":
             failed_rows.append(row_idx)
+            buffer_errors.setdefault(str(detail), []).append(row_idx)
+            if len(buffer_errors[str(detail)]) >= 2:
+                same = buffer_errors[str(detail)]
+                for r in same:
+                    set_status(ws, r, cols["status"], "READY")
+                print(
+                    f"::error::Rows {same} all failed with the same Buffer error ({detail}). "
+                    "Treating it as a systemic problem: those rows are set back to READY "
+                    "and will be retried at the next slot."
+                )
+                sys.exit(1)
             continue
         finished = True  # 'posted' or 'timeout': never post a 2nd Reel in the same run
         break
