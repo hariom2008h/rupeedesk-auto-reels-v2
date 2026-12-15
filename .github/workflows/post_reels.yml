@@ -2,7 +2,8 @@ name: Auto Post Reels to Instagram (Buffer)
 
 on:
   schedule:
-    # 5 daily IST slots (UTC = IST - 5:30). Minutes are deliberately :37 UTC (= :07 IST)
+    # FALLBACK only (primary trigger = Apps Script poller, see HANDOVER.md). 5 daily IST slots
+    # (UTC = IST - 5:30). Minutes are deliberately :37 UTC (= :07 IST)
     # instead of :00/:30, because GitHub's scheduler drops/delays runs on busy minutes.
     - cron: '37 3 * * *'   # 9:07 AM IST
     - cron: '37 8 * * *'   # 2:07 PM IST
@@ -17,7 +18,7 @@ on:
         default: 'false'
 
 # Never run two posting jobs at once (cron + cron-job.org dispatch). The second one waits,
-# and the one-post-per-slot guard below then skips it.
+# and the duplicate guard below then skips it.
 concurrency:
   group: post-instagram-reel
   cancel-in-progress: false
@@ -36,15 +37,15 @@ jobs:
         with:
           fetch-depth: 0
 
-      # One post per slot window: if another run already finished successfully since the
-      # start of the current slot, this is a duplicate or late trigger (GitHub cron + cron-job.org,
-      # or a GitHub run that arrives hours late) -> skip, so at most 5 Reels go out per day.
-      - name: One-post-per-slot guard
+      # Reels are normally triggered by the Apps Script poller right after Gemini finishes one.
+      # The cron schedule above is only a fallback. Skip if another run succeeded in the last
+      # 10 minutes (duplicate trigger).
+      - name: Duplicate-trigger guard
         id: guard
         env:
           GH_TOKEN: ${{ github.token }}
           FORCE: ${{ github.event.inputs.force }}
-        run: bash scripts/slot_guard.sh
+        run: bash scripts/dup_guard.sh
 
       - name: Set up Python
         if: steps.guard.outputs.skip != 'true'

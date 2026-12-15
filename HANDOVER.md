@@ -44,7 +44,7 @@ GitHub drops/delays cron runs on busy minutes (`:00`, `:30`), so everything runs
 | `keepalive.yml` | `7 4 1,25 * *` | 1st & 25th, 9:37 AM |
 
 - `post_reels.yml` uses `concurrency: post-instagram-reel` (cancel-in-progress false): two triggers never run at once.
-- **One-post-per-slot guard** (`scripts/slot_guard.sh`): the 5 daily slots are 03:37 / 08:37 / 11:37 / 13:37 / 17:37 UTC (9:07, 14:07, 17:07, 19:07, 23:07 IST). If another run of `post_reels.yml` already finished *successfully* since the start of the current slot, this run skips. So cron-job.org + GitHub cron + late GitHub runs can never post more than 5 Reels/day (a failed run does not count, so a later trigger can retry). Manual test: run with input `force = true` to bypass.
+- **Duplicate guard** (`scripts/dup_guard.sh`): skips a `post_reels` run if another run finished successfully in the last 10 min. Manual test: run with input `force = true` to bypass.
 - All workflows push via `scripts/git_push_retry.sh` (`git pull --rebase --autostash` + retry loop) so concurrent commits cannot break a run.
 
 ## 5. Optional exact-time trigger (cron-job.org) — recommended while away
@@ -54,3 +54,12 @@ GitHub free-tier cron can still be late. Add a free cron-job.org job per slot (t
 - Headers: `Authorization: Bearer <fine-grained PAT>`, `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`, `Content-Type: application/json`
 - PAT: fine-grained, only this repo, permission **Actions: Read and write** (nothing else), with an expiry longer than your trip.
 - Keep the GitHub cron as backup: the guard + concurrency make double triggers harmless.
+
+## 6. PRIMARY trigger: Apps Script poller (post as soon as Gemini finishes a Reel)
+- Code: `apps_script/reels_poller.gs` (runs in the user's Google account, trigger every 5 min via `installTrigger()`).
+- It looks at the OLDEST `READY` row in `Reels_Log` (same row `upload_reel.py` picks). When its MP4 has been unchanged for 3 min (and > 100 KB) it calls GitHub `workflow_dispatch` on `post_reels.yml`. No fixed delay: Reel goes out ~3-8 min after Gemini finishes it.
+- If the row is still READY 30 min after a dispatch (e.g. Meta outage) it dispatches again, up to 12 tries, then emails the owner. Dispatch HTTP errors also send an email.
+- GitHub token lives ONLY in Apps Script > Project Settings > Script properties > `GITHUB_TOKEN` (fine-grained, this repo, Actions: Read and write). Never paste it in code or chat.
+- `DRY_RUN = true` in the file = log only. Set to `false` to go live.
+- GitHub cron slots in `post_reels.yml` stay as a FALLBACK only (they post nothing when the queue is empty). cron-job.org is no longer needed; delete its jobs (including the old `test-buffer` one that fires every 15 min).
+- Before going live: delete old READY rows you do not want posted immediately.
