@@ -44,7 +44,7 @@ GitHub drops/delays cron runs on busy minutes (`:00`, `:30`), so everything runs
 | `keepalive.yml` | `7 4 1,25 * *` | 1st & 25th, 9:37 AM |
 
 - `post_reels.yml` uses `concurrency: post-instagram-reel` (cancel-in-progress false): two triggers never run at once.
-- A **duplicate-trigger guard** skips a run if another run of the same workflow finished successfully in the last 45 min (slots are >= 2 h apart). Manual tests: run with input `force = true` to bypass.
+- **One-post-per-slot guard** (`scripts/slot_guard.sh`): the 5 daily slots are 03:37 / 08:37 / 11:37 / 13:37 / 17:37 UTC (9:07, 14:07, 17:07, 19:07, 23:07 IST). If another run of `post_reels.yml` already finished *successfully* since the start of the current slot, this run skips. So cron-job.org + GitHub cron + late GitHub runs can never post more than 5 Reels/day (a failed run does not count, so a later trigger can retry). Manual test: run with input `force = true` to bypass.
 - All workflows push via `scripts/git_push_retry.sh` (`git pull --rebase --autostash` + retry loop) so concurrent commits cannot break a run.
 
 ## 5. Optional exact-time trigger (cron-job.org) — recommended while away
