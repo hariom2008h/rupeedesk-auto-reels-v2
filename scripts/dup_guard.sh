@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Short duplicate-trigger guard: skip if ANOTHER run of post_reels.yml finished successfully
-# in the last WINDOW_MIN minutes (default 10). Reels are posted when they are created (Apps
+# in the last WINDOW_MIN minutes (default 1: only collapses simultaneous triggers; back-to-back Reels from the poller must NOT be skipped). Reels are posted when they are created (Apps
 # Script poller), with the GitHub cron only as a fallback, so no fixed slot logic is needed.
 # Writes skip=true|false to $GITHUB_OUTPUT.
 #   FORCE=true            bypass (manual testing)
@@ -12,7 +12,7 @@ if [ "${FORCE:-false}" = "true" ]; then
   echo "Guard bypassed (force=true)."; echo "skip=false" >> "$OUT"; exit 0
 fi
 
-WINDOW_MIN="${WINDOW_MIN:-10}"
+WINDOW_MIN="${WINDOW_MIN:-1}"
 now="${FAKE_NOW:-$(date -u +%s)}"
 cutoff=$(date -u -d "@$((now - WINDOW_MIN*60))" +%Y-%m-%dT%H:%M:%SZ)
 

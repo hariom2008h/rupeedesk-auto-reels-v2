@@ -38,8 +38,8 @@ jobs:
           fetch-depth: 0
 
       # Reels are normally triggered by the Apps Script poller right after Gemini finishes one.
-      # The cron schedule above is only a fallback. Skip if another run succeeded in the last
-      # 10 minutes (duplicate trigger).
+      # The cron schedule above is only a fallback. Skip only if another run succeeded in the last
+      # minute (simultaneous duplicate trigger).
       - name: Duplicate-trigger guard
         id: guard
         env:
