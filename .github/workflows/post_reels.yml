@@ -65,6 +65,7 @@ jobs:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
           BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
           BUFFER_IG_CHANNEL_ID: ${{ secrets.BUFFER_IG_CHANNEL_ID }}
+          BUFFER_CHANNEL_ID_PAGE2: ${{ secrets.BUFFER_CHANNEL_ID_PAGE2 }}
         run: python upload_reel.py
 
       - name: Refresh Read-Only Dashboard with Live Health Check

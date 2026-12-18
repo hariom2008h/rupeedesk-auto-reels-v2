@@ -70,11 +70,14 @@ def buffer_graphql(api_key, query, variables=None, timeout=60, retries=3):
     return data["data"]
 
 
-def resolve_instagram_channel_id(api_key):
+def resolve_instagram_channel_id(api_key, exclude_id=""):
+    """Main Instagram channel. Never returns exclude_id (the PAGE2 channel)."""
     env_channel_id = os.environ.get("BUFFER_IG_CHANNEL_ID", "").strip()
-    if env_channel_id:
+    if env_channel_id and env_channel_id != exclude_id:
         print(f"Using BUFFER_IG_CHANNEL_ID from GitHub Secret: {env_channel_id}")
         return env_channel_id
+    if env_channel_id and env_channel_id == exclude_id:
+        print("Warning: BUFFER_IG_CHANNEL_ID equals BUFFER_CHANNEL_ID_PAGE2; ignoring it and auto-discovering the other channel.")
 
     org_data = buffer_graphql(
         api_key,
@@ -112,6 +115,8 @@ def resolve_instagram_channel_id(api_key):
         )
         for ch in ch_data.get("channels", []):
             if str(ch.get("service", "")).lower() == "instagram":
+                if exclude_id and ch.get("id") == exclude_id:
+                    continue
                 if ch.get("isDisconnected"):
                     raise RuntimeError(
                         f"Instagram channel '{ch.get('name')}' is disconnected in Buffer. Please reconnect it on buffer.com."
@@ -206,6 +211,38 @@ def resolve_column_indices(header_row):
                 resolved[key] = idx
                 break
     return resolved
+
+
+PAGE2_SLOT_MARKERS = ("slot2", "slot5")
+
+
+class ChannelRouter:
+    """Routes a Reel to a Buffer Instagram channel by video filename (case-insensitive).
+
+    slot2 / slot5 -> BUFFER_CHANNEL_ID_PAGE2 (error if the secret is missing, never falls back)
+    anything else -> the other Instagram channel (auto-discovered, never PAGE2)
+    """
+
+    def __init__(self, api_key):
+        self.api_key = api_key
+        self.page2_id = os.environ.get("BUFFER_CHANNEL_ID_PAGE2", "").strip()
+        self._main_id = None
+
+    def for_filename(self, filename):
+        name = (filename or "").lower()
+        if any(marker in name for marker in PAGE2_SLOT_MARKERS):
+            if not self.page2_id:
+                raise RuntimeError(
+                    f"'{filename}' is a slot2/slot5 video but the GitHub secret BUFFER_CHANNEL_ID_PAGE2 "
+                    "is missing or empty. Refusing to post it to the main channel. "
+                    "Add BUFFER_CHANNEL_ID_PAGE2 in Settings -> Secrets and variables -> Actions."
+                )
+            print(f"Routing '{filename}' -> PAGE2 channel {self.page2_id}")
+            return self.page2_id
+        if self._main_id is None:
+            self._main_id = resolve_instagram_channel_id(self.api_key, exclude_id=self.page2_id)
+        print(f"Routing '{filename}' -> main channel {self._main_id}")
+        return self._main_id
 
 
 def get_cell(row, idx):
@@ -479,7 +516,7 @@ def classify_error(err):
     return "transient"
 
 
-def post_one_row(api_key, channel_id, drive, ws, cols, row_idx, row, queue_folder_id, posted_folder):
+def post_one_row(api_key, router, drive, ws, cols, row_idx, row, queue_folder_id, posted_folder):
     """Try to post a single READY row.
 
     Returns (outcome, detail) with outcome 'posted', 'timeout' or 'failed' (Buffer reported
@@ -493,6 +530,14 @@ def post_one_row(api_key, channel_id, drive, ws, cols, row_idx, row, queue_folde
     )
 
     file_id = resolve_accessible_file(drive, drive_link, filename, queue_folder_id, row_idx)
+
+    # Route by the real Drive filename (fall back to the Sheet cell). Done BEFORE any
+    # Drive permission is opened, so a routing error leaves nothing behind.
+    try:
+        drive_name = drive.files().get(fileId=file_id, fields="name").execute().get("name", "")
+    except Exception:
+        drive_name = ""
+    channel_id = router.for_filename(drive_name or filename)
 
     perm = drive.permissions().create(
         fileId=file_id,
@@ -565,7 +610,7 @@ def main():
     if not api_key:
         raise RuntimeError("BUFFER_API_KEY secret is missing.")
 
-    channel_id = resolve_instagram_channel_id(api_key)
+    router = ChannelRouter(api_key)
     drive, gc = get_google_clients()
 
     queue_folder = find_drive_item(
@@ -628,7 +673,7 @@ def main():
         print(f"--- Trying READY row {row_idx} ---")
         try:
             outcome, detail = post_one_row(
-                api_key, channel_id, drive, ws, cols, row_idx, row,
+                api_key, router, drive, ws, cols, row_idx, row,
                 queue_folder["id"], posted_folder,
             )
         except Exception as err:
