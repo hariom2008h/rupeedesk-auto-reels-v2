@@ -15,8 +15,8 @@
      - **Next 3 Upcoming Reels (`READY`)**: Date, Slot, Category, Title, Filename, full Caption & Hashtags.
      - **Already Uploaded Reels (`POSTED`)**: Latest 25 uploaded Reels with Date, Slot, Title, and Caption.
    - Strictly **read-only**: zero edit buttons, zero credentials in HTML.
-   - **Live queue:** `docs/live.js` runs in the visitor's browser, reads the `Reels_Log` tab through the public read-only Google Sheet CSV (`.../gviz/tq?tqx=out:csv&headers=1&sheet=Reels_Log`, sheet must stay *Anyone with the link: Viewer*) and shows live READY / POSTED / DEMO counts and rows (refresh every 2 min). If the fetch fails, the static snapshot written by `build_dashboard.py` stays visible. Health banner (Google/Buffer) is still build-time.
-   - Note: the spreadsheet ID is visible in `docs/live.js` (public repo); anyone with it can read the shared sheet (all tabs).
+   - **Live queue:** `docs/app.js` (with `docs/style.css`) runs in the visitor's browser, reads the `Reels_Log` tab through the public read-only Google Sheet CSV (`.../gviz/tq?tqx=out:csv&headers=1&sheet=Reels_Log`, sheet must stay *Anyone with the link: Viewer*) and shows live READY / POSTED / DEMO counts and rows (refresh every 2 min). If the fetch fails, the static snapshot written by `build_dashboard.py` stays visible. Health banner (Google/Buffer) is still build-time.
+   - Note: the spreadsheet ID is visible in `docs/app.js` (public repo); anyone with it can read the shared sheet (all tabs).
 
 ## 2. Why Public Repo Is Safe (And Better) Here
 - On GitHub Free, **GitHub Pages** requires a **Public** repository (and Public repos also get **unlimited GitHub Actions minutes**).
@@ -63,3 +63,9 @@ GitHub free-tier cron can still be late. Add a free cron-job.org job per slot (t
 - `DRY_RUN = true` in the file = log only. Set to `false` to go live.
 - GitHub cron slots in `post_reels.yml` stay as a FALLBACK only (they post nothing when the queue is empty). cron-job.org is no longer needed; delete its jobs (including the old `test-buffer` one that fires every 15 min).
 - Before going live: delete old READY rows you do not want posted immediately.
+
+## 7. Two Instagram pages, multipart Reels, dashboard v2 (2026-12-19)
+- **Routing:** filename containing `slot2`/`slot5` -> secret `BUFFER_CHANNEL_ID_PAGE2` (`@itihaasdesk`); everything else -> the other Instagram channel in Buffer (`@RupeeDesk`). Missing secret on a slot2/slot5 video = clear error, row stays READY, never posted to the main page.
+- **`multipart_mp4_v1`:** see README section 5b. Cleanup of `.partNN` + manifest is best effort (trash, else shrink to 0 bytes and move out of the queue folder). A checksum mismatch marks the row FAILED without touching Drive or Buffer.
+- **Dashboard v2:** `docs/index.html` (generated) embeds a JSON snapshot of every row; `docs/app.js` + `docs/style.css` render page tabs, KPI strip, status chips, month filter, search, 12-per-page pagination, caption copy and the video preview modal. The page of a Reel is decided from its filename first (slot2/5 or "itihaasdesk" = @itihaasdesk), then the Slot column; default @RupeeDesk.
+- `scripts/test_drive_write.py` + workflow *Test Google Drive Write Access* prove the in-place overwrite works (it leaves `_probe_update_test.bin` in the queue folder; keep it).

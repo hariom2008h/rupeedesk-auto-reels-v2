@@ -106,7 +106,7 @@ def check_buffer_health():
         if not orgs:
             return False, "No Buffer organization found for this API key."
 
-        ig_found = None
+        ig_channels = []
         for org in orgs:
             r2 = requests.post(
                 BUFFER_API_URL,
@@ -127,33 +127,35 @@ def check_buffer_health():
             d2 = r2.json()
             for ch in d2.get("data", {}).get("channels", []):
                 if str(ch.get("service", "")).lower() == "instagram":
-                    ig_found = ch
-                    break
-            if ig_found:
-                break
+                    ig_channels.append(ch)
 
-        if not ig_found:
+        if not ig_channels:
             return False, "Buffer API OK, but no Instagram channel is connected on buffer.com."
-        if ig_found.get("isDisconnected"):
-            return False, f"Instagram channel '{ig_found.get('name')}' is DISCONNECTED in Buffer. Reconnect on buffer.com."
-        if ig_found.get("isLocked"):
-            return False, f"Instagram channel '{ig_found.get('name')}' is LOCKED in Buffer."
-        if str(ig_found.get("type", "")).lower() == "profile":
-            return False, "Connected Instagram is a Personal Profile. Switch to Business/Creator account."
-
-        return True, f"ACTIVE — Connected to Instagram ({ig_found.get('name')})"
+        problems = []
+        for ch in ig_channels:
+            if ch.get("isDisconnected"):
+                problems.append(f"'{ch.get('name')}' is DISCONNECTED (reconnect on buffer.com)")
+            elif ch.get("isLocked"):
+                problems.append(f"'{ch.get('name')}' is LOCKED in Buffer")
+            elif str(ch.get("type", "")).lower() == "profile":
+                problems.append(f"'{ch.get('name')}' is a Personal Profile (switch to Business/Creator)")
+        if problems:
+            return False, "Instagram channel problem: " + "; ".join(problems)
+        names = ", ".join(str(ch.get("name")) for ch in ig_channels)
+        return True, f"ACTIVE — Connected to {len(ig_channels)} Instagram channel(s): {names}"
     except Exception as err:
         return False, f"Buffer API check failed: {err}"
 
 
 def check_google_and_fetch_reels():
+    """Returns (ok, message, items). items = every non-empty Reels_Log row (any status)."""
     raw_json = os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON", "").strip()
     if not raw_json:
-        return False, "GOOGLE_SERVICE_ACCOUNT_JSON secret is missing.", [], [], {}
+        return False, "GOOGLE_SERVICE_ACCOUNT_JSON secret is missing.", []
     try:
         creds_info = json.loads(raw_json)
     except Exception:
-        return False, "GOOGLE_SERVICE_ACCOUNT_JSON is invalid JSON (check curly brackets { ... }).", [], [], {}
+        return False, "GOOGLE_SERVICE_ACCOUNT_JSON is invalid JSON (check curly brackets { ... }).", []
 
     try:
         creds = Credentials.from_service_account_info(creds_info, scopes=SCOPES)
@@ -164,7 +166,7 @@ def check_google_and_fetch_reels():
             drive, "Auto_Reels_Queue", mime_type="application/vnd.google-apps.folder"
         )
         if not queue_folder:
-            return False, "Google JSON valid, but 'Auto_Reels_Queue' folder not found or not shared with service account.", [], [], {}
+            return False, "Google JSON valid, but 'Auto_Reels_Queue' folder not found or not shared with service account.", []
 
         sheet_file = find_drive_item(
             drive,
@@ -173,107 +175,137 @@ def check_google_and_fetch_reels():
             parent_id=queue_folder["id"],
         )
         if not sheet_file:
-            return False, "'Reels_Topic_Tracker' Google Sheet not found inside Auto_Reels_Queue.", [], [], {}
+            return False, "'Reels_Topic_Tracker' Google Sheet not found inside Auto_Reels_Queue.", []
 
         ws = gc.open_by_key(sheet_file["id"]).worksheet("Reels_Log")
         rows = ws.get_all_values()
-
-        upcoming = []
-        posted = []
-        demo = []
-        attention = 0
-        if len(rows) >= 2:
-            cols = resolve_columns(rows[0])
-            for row in rows[1:]:
-                status = cell(row, cols["status"]).upper()
-                item = {
-                    "date": cell(row, cols["date"]),
-                    "slot": cell(row, cols["slot"]),
-                    "category": cell(row, cols["category"]),
-                    "title": cell(row, cols["title"]),
-                    "filename": cell(row, cols["filename"]),
-                    "drive": cell(row, cols["drive"]),
-                    "caption": cell(row, cols["caption"]),
-                    "hashtags": cell(row, cols["hashtags"]),
-                    "status": status,
-                }
-                if status == "READY":
-                    upcoming.append(item)
-                elif status == "POSTED":
-                    posted.append(item)
-                elif status == "DEMO":
-                    demo.append(item)
-                elif status.startswith("TIMEOUT") or status == "FAILED":
-                    attention += 1
-
-        return (
-            True,
-            "ACTIVE — Google Drive & Reels_Topic_Tracker synced",
-            upcoming,
-            posted,
-            {"demo": demo, "attention": attention},
-        )
+        return True, "ACTIVE — Google Drive & Reels_Topic_Tracker synced", rows_to_items(rows)
     except Exception as err:
-        return False, f"Google Drive/Sheets error: {err}", [], [], {}
+        return False, f"Google Drive/Sheets error: {err}", []
 
 
-def render_card(item, badge_text, badge_class, order_label=""):
-    title = html.escape(item["title"] or item["filename"] or "Untitled Reel")
-    date_str = html.escape(item["date"] or "-")
-    slot = html.escape(item["slot"] or "-")
-    category = html.escape(item["category"] or "General")
-    filename = html.escape(item["filename"] or "-")
-    caption = html.escape(item["caption"] or "No caption provided.")
-    hashtags = html.escape(item["hashtags"] or "")
-    preview = ""
-    m = re.search(r"/d/([A-Za-z0-9_-]+)", item.get("drive", "")) or re.search(r"[?&]id=([A-Za-z0-9_-]+)", item.get("drive", ""))
-    if m:
-        fid = m.group(1)
-        if order_label:
-            preview = (
-                "<div class='video-box'><iframe src='https://drive.google.com/file/d/" + fid +
-                "/preview' loading='lazy' allow='autoplay; fullscreen' allowfullscreen></iframe></div>"
-            )
-        else:
-            preview = "<button type='button' class='play-btn' data-id='" + fid + "'>&#9654; Preview video</button>"
-        preview += (
-            "<a class='open-link' href='https://drive.google.com/file/d/" + fid +
-            "/view' target='_blank' rel='noopener'>Open video in Drive</a>"
-        )
-    prefix = f"<span class='order-pill'>{html.escape(order_label)}</span>" if order_label else ""
+def rows_to_items(rows):
+    """Sheet rows -> list of dicts (row = real sheet row number, status upper-cased)."""
+    items = []
+    if len(rows) < 2:
+        return items
+    cols = resolve_columns(rows[0])
+    for row_no, row in enumerate(rows[1:], start=2):
+        item = {
+            "row": row_no,
+            "date": cell(row, cols["date"]),
+            "slot": cell(row, cols["slot"]),
+            "category": cell(row, cols["category"]),
+            "title": cell(row, cols["title"]),
+            "filename": cell(row, cols["filename"]),
+            "drive": cell(row, cols["drive"]),
+            "caption": cell(row, cols["caption"]),
+            "hashtags": cell(row, cols["hashtags"]),
+            "status": cell(row, cols["status"]).upper(),
+        }
+        if item["status"] or item["title"] or item["filename"]:
+            items.append(item)
+    return items
 
-    return f"""
-    <article class="card">
-      <div class="card-top">
-        <div class="meta-row">
-          {prefix}
-          <span class="chip">{date_str}</span>
-          <span class="chip">{slot}</span>
-          <span class="chip chip-cat">{category}</span>
-        </div>
-        <span class="badge {badge_class}">{html.escape(badge_text)}</span>
+
+def count_attention(items):
+    return sum(
+        1 for it in items if it["status"] == "FAILED" or it["status"].startswith("TIMEOUT")
+    )
+
+
+def data_json_for_html(items):
+    """JSON safe to embed inside <script type="application/json"> (no '<' can close the tag)."""
+    return (
+        json.dumps(items, ensure_ascii=False)
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
+
+
+PAGE_TEMPLATE = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark" />
+  <title>Auto-Reels Monitor &mdash; @RupeeDesk &amp; @itihaasdesk</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="wrap">
+    <header class="top">
+      <h1>Auto-Reels Monitor</h1>
+      <span class="updated">Snapshot: __UPDATED__ IST</span>
+    </header>
+
+    <section class="health-banner __BANNER_CLS__">
+      <div class="banner-title">__BANNER_TITLE__</div>
+      <p class="banner-sub">__BANNER_SUB__</p>
+    </section>
+
+    <section class="health-grid">
+      <div class="health-card">
+        <div class="hc-top"><span class="hc-name">Google Drive &amp; Sheet</span><span class="__G_PILL__">__G_LABEL__</span></div>
+        <div class="hc-msg">__G_MSG__</div>
       </div>
-      <h3 class="card-title">{title}</h3>
-      <div class="file-line">File: <code>{filename}</code></div>
-      {preview}
-      <details class="cap-box" {"open" if order_label else ""}>
-        <summary>Caption &amp; Hashtags</summary>
-        <p class="caption-text">{caption}</p>
-        {"<p class='hashtags'>" + hashtags + "</p>" if hashtags else ""}
-      </details>
-    </article>
-    """
+      <div class="health-card">
+        <div class="hc-top"><span class="hc-name">Buffer API &amp; Instagram</span><span class="__B_PILL__">__B_LABEL__</span></div>
+        <div class="hc-msg">__B_MSG__</div>
+      </div>
+    </section>
+
+    <div class="live-line" id="live-status">Showing snapshot from __UPDATED__ IST (loading live sheet&hellip;)</div>
+
+    <noscript><div class="noscript">This dashboard needs JavaScript to show the Reels list.</div></noscript>
+
+    <nav class="tabs" id="page-tabs" role="tablist" aria-label="Instagram page"></nav>
+    <section class="kpis" id="kpis" aria-label="Summary"></section>
+
+    <section class="toolbar">
+      <div class="toolbar-row">
+        <input class="search" id="search" type="search" placeholder="Search topic, caption, date, slot, file&hellip;" aria-label="Search Reels" autocomplete="off" />
+        <select class="month" id="month" aria-label="Filter by month"><option value="">All dates</option></select>
+      </div>
+      <div class="chips" id="chips" aria-label="Status filter"></div>
+    </section>
+    <button type="button" class="attn" id="attn" hidden></button>
+
+    <main id="list" aria-live="polite"></main>
+
+    <footer>Read-only view &bull; no credentials or edit controls &bull; list refreshes from the public Google Sheet every 2 min; health checks are written by GitHub Actions.</footer>
+  </div>
+
+  <div class="modal" id="modal" hidden role="dialog" aria-modal="true" aria-label="Reel preview">
+    <div class="modal-box">
+      <div class="modal-bar">
+        <span class="modal-title" id="modal-title"></span>
+        <span><a class="btn" id="modal-open" href="#" target="_blank" rel="noopener">Open in Drive</a>
+        <button type="button" class="btn" id="modal-close">Close</button></span>
+      </div>
+      <div class="modal-frame" id="modal-frame"></div>
+    </div>
+  </div>
+
+  <script id="reel-data" type="application/json">__DATA__</script>
+  <script src="app.js"></script>
+</body>
+</html>
+"""
 
 
-def render_html(google_ok, google_msg, buffer_ok, buffer_msg, last_upload_status, upcoming_all, posted_all, updated_ist, demo_all=None, attention=0):
-    demo_all = demo_all or []
+def render_html(google_ok, google_msg, buffer_ok, buffer_msg, last_upload_status, items, updated_ist):
+    attention = count_attention(items)
     upload_ok = (last_upload_status != "failure")
     all_ok = google_ok and buffer_ok and upload_ok and attention == 0
 
     if all_ok:
         banner_cls = "banner-ok"
         banner_title = "ALL WORKING &bull; ACTIVE"
-        banner_sub = "Google Drive JSON, Buffer API, and Instagram connection are healthy."
+        banner_sub = "Google Drive, Buffer API and the Instagram connections are healthy."
     else:
         banner_cls = "banner-err"
         banner_title = "ERROR DETECTED &bull; ATTENTION NEEDED"
@@ -283,312 +315,46 @@ def render_html(google_ok, google_msg, buffer_ok, buffer_msg, last_upload_status
         if not buffer_ok:
             reasons.append(f"Buffer: {buffer_msg}")
         if not upload_ok:
-            reasons.append("Last scheduled Reel upload job failed — check GitHub Actions logs.")
+            reasons.append("Last scheduled Reel upload job failed - check GitHub Actions logs.")
         if attention:
-            reasons.append(f"{attention} Reel(s) marked TIMEOUT/FAILED in Reels_Log — check the sheet.")
+            reasons.append(f"{attention} Reel(s) marked TIMEOUT/FAILED in Reels_Log - check the sheet.")
         banner_sub = " | ".join(reasons)
 
-    g_pill_cls = "pill-ok" if google_ok else "pill-err"
-    b_pill_cls = "pill-ok" if buffer_ok else "pill-err"
-    g_label = "WORKING" if google_ok else "ERROR"
-    b_label = "WORKING" if buffer_ok else "ERROR"
-
-    up_next = upcoming_all[:3]
-    recent_posted = list(reversed(posted_all))[:25]
-
-    if up_next:
-        upcoming_html = "\n".join(
-            render_card(item, "UPCOMING", "badge-amber", f"NEXT #{i}")
-            for i, item in enumerate(up_next, start=1)
-        )
-    else:
-        upcoming_html = "<div class='empty'>No READY Reels in queue right now.</div>"
-
-    if recent_posted:
-        posted_html = "\n".join(
-            render_card(item, "POSTED", "badge-green")
-            for item in recent_posted
-        )
-    else:
-        posted_html = "<div class='empty'>No Reels uploaded yet.</div>"
-
-    if demo_all:
-        demo_html = "\n".join(render_card(item, "DEMO", "badge-grey") for item in demo_all[:10])
-    else:
-        demo_html = "<div class='empty'>No DEMO rows.</div>"
-
-    extra_note = ""
-    if len(upcoming_all) > 3:
-        extra_note = f"<p class='sub-note'>Showing next 3 of {len(upcoming_all)} READY Reels in queue.</p>"
-
-    return f"""<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>RupeeDesk — Live Auto-Reels Monitor</title>
-  <style>
-    :root {{
-      --bg: #0a111d;
-      --surface: #111c2e;
-      --border: #223049;
-      --text: #f1f5f9;
-      --muted: #94a3b8;
-      --amber: #f59e0b;
-      --amber-bg: rgba(245, 158, 11, 0.14);
-      --green: #10b981;
-      --green-bg: rgba(16, 185, 129, 0.14);
-      --red: #f43f5e;
-      --red-bg: rgba(244, 63, 94, 0.16);
-    }}
-    * {{ box-sizing: border-box; }}
-    body {{
-      margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: var(--bg);
-      color: var(--text);
-      line-height: 1.5;
-      padding: 20px 14px 48px;
-    }}
-    .wrap {{ max-width: 780px; margin: 0 auto; }}
-    header {{
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      align-items: center;
-      gap: 10px;
-      padding-bottom: 16px;
-      border-bottom: 1px solid var(--border);
-      margin-bottom: 18px;
-    }}
-    h1 {{ margin: 0; font-size: 22px; letter-spacing: -0.02em; }}
-    .brand-accent {{ color: var(--amber); }}
-    .ro-pill {{
-      font-size: 12px;
-      font-weight: 700;
-      padding: 4px 10px;
-      border-radius: 999px;
-      background: #1e293b;
-      color: #cbd5e1;
-      border: 1px solid #334155;
-    }}
-    .sync-line {{ width: 100%; font-size: 13px; color: var(--muted); margin-top: 4px; }}
-    .health-banner {{
-      border-radius: 12px;
-      padding: 16px 18px;
-      margin-bottom: 16px;
-      border: 1px solid;
-    }}
-    .banner-ok {{
-      background: rgba(16, 185, 129, 0.12);
-      border-color: rgba(16, 185, 129, 0.45);
-    }}
-    .banner-err {{
-      background: rgba(244, 63, 94, 0.14);
-      border-color: rgba(244, 63, 94, 0.55);
-    }}
-    .banner-title {{
-      font-size: 16px;
-      font-weight: 800;
-      letter-spacing: 0.04em;
-      margin: 0 0 4px;
-    }}
-    .banner-ok .banner-title {{ color: #34d399; }}
-    .banner-err .banner-title {{ color: #fb7185; }}
-    .banner-sub {{ margin: 0; font-size: 13px; color: #e2e8f0; }}
-    .health-grid {{
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 10px;
-      margin-bottom: 18px;
-    }}
-    @media (max-width: 560px) {{
-      .health-grid {{ grid-template-columns: 1fr; }}
-    }}
-    @media (min-width: 700px) {{
-      .stats {{ grid-template-columns: repeat(4, 1fr); }}
-    }}
-    .health-card {{
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 12px 14px;
-    }}
-    .hc-top {{ display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }}
-    .hc-name {{ font-size: 13px; font-weight: 700; color: #cbd5e1; }}
-    .pill-ok {{ font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 6px; background: var(--green-bg); color: var(--green); }}
-    .pill-err {{ font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 6px; background: var(--red-bg); color: var(--red); }}
-    .hc-msg {{ font-size: 12px; color: var(--muted); word-break: break-word; }}
-    .stats {{
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 10px;
-      margin-bottom: 24px;
-    }}
-    .stat {{
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 14px;
-    }}
-    .stat-label {{ font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }}
-    .stat-val {{ font-size: 26px; font-weight: 800; margin-top: 4px; }}
-    .val-amber {{ color: var(--amber); }}
-    .val-green {{ color: var(--green); }}
-    .val-grey {{ color: #cbd5e1; }}
-    .video-box {{ max-width: 240px; aspect-ratio: 9 / 16; margin: 0 0 10px; border-radius: 10px; overflow: hidden; background: #000; }}
-    .video-box iframe {{ width: 100%; height: 100%; border: 0; }}
-    .play-btn {{ display: block; margin: 0 0 10px; padding: 8px 14px; font-size: 13px; font-weight: 700; color: #e2e8f0; background: #1a2740; border: 1px solid #334155; border-radius: 8px; cursor: pointer; }}
-    .h-count {{ display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 999px; font-size: 12px; background: #1a2740; color: #cbd5e1; }}
-    .open-link {{ display: inline-block; font-size: 12px; color: #60a5fa; margin: 0 0 10px; }}
-    .live-line {{ font-size: 12px; color: var(--muted); margin: -6px 0 12px; }}
-    .live-line.live-ok {{ color: #34d399; }}
-    .badge-grey {{ background: rgba(148, 163, 184, 0.14); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.35); }}
-    h2 {{
-      font-size: 16px;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-      color: #cbd5e1;
-      margin: 26px 0 12px;
-    }}
-    .sub-note {{ margin: -6px 0 12px; font-size: 13px; color: var(--muted); }}
-    .card {{
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 16px;
-      margin-bottom: 12px;
-    }}
-    .card-top {{
-      display: flex;
-      justify-content: space-between;
-      align-items: flex-start;
-      gap: 8px;
-      flex-wrap: wrap;
-      margin-bottom: 10px;
-    }}
-    .meta-row {{ display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }}
-    .order-pill {{
-      background: var(--amber);
-      color: #0a111d;
-      font-size: 11px;
-      font-weight: 800;
-      padding: 3px 8px;
-      border-radius: 6px;
-    }}
-    .chip {{ font-size: 12px; color: #cbd5e1; background: #1a2740; padding: 3px 8px; border-radius: 6px; }}
-    .chip-cat {{ color: #93c5fd; }}
-    .badge {{ font-size: 11px; font-weight: 800; padding: 4px 9px; border-radius: 6px; letter-spacing: 0.04em; }}
-    .badge-amber {{ background: var(--amber-bg); color: var(--amber); border: 1px solid rgba(245, 158, 11, 0.35); }}
-    .badge-green {{ background: var(--green-bg); color: var(--green); border: 1px solid rgba(16, 185, 129, 0.35); }}
-    .card-title {{ margin: 0 0 6px; font-size: 17px; color: #ffffff; }}
-    .file-line {{ font-size: 12px; color: var(--muted); margin-bottom: 10px; word-break: break-all; }}
-    .file-line code {{ color: #cbd5e1; background: #0d1626; padding: 2px 6px; border-radius: 4px; }}
-    .cap-box {{ background: #0c1524; border: 1px solid #1d2b44; border-radius: 8px; padding: 10px 12px; }}
-    .cap-box summary {{ cursor: pointer; font-size: 13px; font-weight: 600; color: #cbd5e1; }}
-    .caption-text {{ margin: 10px 0 0; font-size: 14px; color: #e2e8f0; white-space: pre-wrap; }}
-    .hashtags {{ margin: 8px 0 0; font-size: 13px; color: #60a5fa; word-break: break-word; }}
-    .empty {{ background: var(--surface); border: 1px dashed var(--border); border-radius: 12px; padding: 20px; color: var(--muted); text-align: center; font-size: 14px; }}
-    footer {{ margin-top: 32px; text-align: center; font-size: 12px; color: var(--muted); }}
-  </style>
-</head>
-<body>
-  <div class="wrap">
-    <header>
-      <div>
-        <h1><span class="brand-accent">@RupeeDesk</span> Auto-Reels Monitor</h1>
-        <div class="sync-line">Last checked: {html.escape(updated_ist)} (IST)</div>
-      </div>
-      <span class="ro-pill">READ-ONLY</span>
-    </header>
-
-    <section class="health-banner {banner_cls}">
-      <div class="banner-title">{banner_title}</div>
-      <p class="banner-sub">{html.escape(banner_sub)}</p>
-    </section>
-
-    <section class="health-grid">
-      <div class="health-card">
-        <div class="hc-top">
-          <span class="hc-name">Google Drive &amp; Sheet JSON</span>
-          <span class="{g_pill_cls}">{g_label}</span>
-        </div>
-        <div class="hc-msg">{html.escape(google_msg)}</div>
-      </div>
-      <div class="health-card">
-        <div class="hc-top">
-          <span class="hc-name">Buffer API &amp; Instagram</span>
-          <span class="{b_pill_cls}">{b_label}</span>
-        </div>
-        <div class="hc-msg">{html.escape(buffer_msg)}</div>
-      </div>
-    </section>
-
-    <div class="live-line" id="live-status">Queue data: showing snapshot from {html.escape(updated_ist)} IST (loading live sheet&hellip;)</div>
-
-    <section class="stats">
-      <div class="stat">
-        <div class="stat-label">Up Next (Ready)</div>
-        <div class="stat-val val-amber" id="stat-ready">{len(upcoming_all)}</div>
-      </div>
-      <div class="stat">
-        <div class="stat-label">Total Posted</div>
-        <div class="stat-val val-green" id="stat-posted">{len(posted_all)}</div>
-      </div>
-      <div class="stat">
-        <div class="stat-label">Demo</div>
-        <div class="stat-val val-grey" id="stat-demo">{len(demo_all)}</div>
-      </div>
-      <div class="stat">
-        <div class="stat-label">System Status</div>
-        <div class="stat-val" style="font-size:18px; padding-top:6px; color:{'#34d399' if all_ok else '#fb7185'};">{'ACTIVE' if all_ok else 'ERROR'}</div>
-      </div>
-    </section>
-
-    <h2>Next Upcoming Reels (Queue) <span class="h-count" id="cnt-ready">{len(upcoming_all)}</span></h2>
-    <div id="upcoming-note">{extra_note}</div>
-    <div id="upcoming-list">{upcoming_html}</div>
-
-    <h2>Already Uploaded Reels (History) <span class="h-count" id="cnt-posted">{len(posted_all)}</span></h2>
-    <div id="posted-list">{posted_html}</div>
-
-    <h2>Demo Reels <span class="h-count" id="cnt-demo">{len(demo_all)}</span></h2>
-    <div id="demo-list">{demo_html}</div>
-
-    <footer>Queue lists load live from a read-only Google Sheet in your browser; health checks are refreshed by GitHub Actions &bull; Read-only view (zero credentials or edit controls).</footer>
-  </div>
-  <script src="live.js"></script>
-</body>
-</html>
-"""
+    # banner_title is trusted markup; every dynamic value below is escaped.
+    values = {
+        "__UPDATED__": html.escape(updated_ist),
+        "__BANNER_CLS__": banner_cls,
+        "__BANNER_TITLE__": banner_title,
+        "__BANNER_SUB__": html.escape(banner_sub),
+        "__G_PILL__": "pill-ok" if google_ok else "pill-err",
+        "__G_LABEL__": "WORKING" if google_ok else "ERROR",
+        "__G_MSG__": html.escape(google_msg),
+        "__B_PILL__": "pill-ok" if buffer_ok else "pill-err",
+        "__B_LABEL__": "WORKING" if buffer_ok else "ERROR",
+        "__B_MSG__": html.escape(buffer_msg),
+    }
+    page = PAGE_TEMPLATE
+    for key, val in values.items():
+        page = page.replace(key, val)
+    # The data JSON goes in last so Reel text can never be mistaken for a placeholder.
+    return page.replace("__DATA__", data_json_for_html(items))
 
 
 def main():
-    google_ok, google_msg, upcoming, posted, extra = check_google_and_fetch_reels()
+    google_ok, google_msg, items = check_google_and_fetch_reels()
     buffer_ok, buffer_msg = check_buffer_health()
     last_upload_status = os.environ.get("UPLOAD_STEP_OUTCOME", "success").strip().lower()
 
     now_ist = datetime.now(IST).strftime("%d %b %Y, %I:%M %p")
     os.makedirs(os.path.dirname(OUTPUT_HTML), exist_ok=True)
     with open(OUTPUT_HTML, "w", encoding="utf-8") as f:
-        f.write(
-            render_html(
-                google_ok,
-                google_msg,
-                buffer_ok,
-                buffer_msg,
-                last_upload_status,
-                upcoming,
-                posted,
-                now_ist,
-                extra.get("demo", []),
-                extra.get("attention", 0),
-            )
-        )
+        f.write(render_html(google_ok, google_msg, buffer_ok, buffer_msg, last_upload_status, items, now_ist))
 
+    ready = sum(1 for it in items if it["status"] == "READY")
+    posted = sum(1 for it in items if it["status"] == "POSTED")
     print(f"Google Health: {google_ok} ({google_msg})")
     print(f"Buffer Health: {buffer_ok} ({buffer_msg})")
-    print(f"Dashboard updated -> {OUTPUT_HTML} (Upcoming: {len(upcoming)}, Posted: {len(posted)})")
+    print(f"Dashboard updated -> {OUTPUT_HTML} (rows: {len(items)}, READY: {ready}, POSTED: {posted})")
 
 
 if __name__ == "__main__":

@@ -27,7 +27,7 @@ It was built for the Instagram channel `rupeedesk.in` (5 Reels/day, Indian busin
    │  7. marks the row POSTED, moves the MP4 to Auto_Reels_Queue/Posted,
    │     rebuilds the dashboard and commits docs/
    ▼
- GitHub Pages dashboard (docs/index.html + docs/live.js)   ← read-only
+ GitHub Pages dashboard (docs/index.html + style.css + app.js)   ← read-only
 ```
 
 GitHub's own `schedule` cron is kept only as a **fallback** (it posts nothing if the queue is empty). Free-tier GitHub cron is often hours late or skips runs, which is why Apps Script is the main trigger.
@@ -108,7 +108,7 @@ Then run **Actions → Test Buffer Connection & List Channels**. You want a gree
 ### Step 6: Dashboard (GitHub Pages)
 1. Settings → Pages → Source **Deploy from a branch** → branch `main`, folder `/docs`.
 2. Run **Actions → Update Read-Only Dashboard** once. Your page will be at `https://<user>.github.io/<repo>/`.
-3. **Edit `docs/live.js`:** change `SHEET_ID` to your own Sheet's ID (the long string in the Sheet URL). The page reads the sheet through the public CSV endpoint every 2 minutes. If that fails, the static snapshot from `build_dashboard.py` stays visible.
+3. **Edit `docs/app.js`:** change `SHEET_ID` to your own Sheet's ID (the long string in the Sheet URL). The page reads the sheet through the public CSV endpoint every 2 minutes. If that fails, the static snapshot from `build_dashboard.py` stays visible.
 
 > The Sheet ID is visible in a public repo, and anyone who has it can read a sheet shared as "Anyone with the link". Do not put private data in that spreadsheet.
 
@@ -166,13 +166,14 @@ Tips:
 ├── HANDOVER.md                 # Operator notes, schedules, troubleshooting history
 ├── requirements.txt            # gspread, google-api-python-client, google-auth, requests
 ├── upload_reel.py              # Sheet/Drive → Buffer GraphQL → Instagram Reel (+ status logic)
-├── build_dashboard.py          # Builds docs/index.html (static snapshot, health banner)
+├── build_dashboard.py          # Builds docs/index.html (health banner + data snapshot)
 ├── test_buffer_connection.py   # Buffer API key + channel checker
 ├── apps_script/
 │   └── reels_poller.gs         # Google Apps Script: posts right after Gemini finishes
 ├── docs/
-│   ├── index.html              # Dashboard (GitHub Pages)
-│   └── live.js                 # Live READY/POSTED/DEMO view from the public Sheet CSV
+│   ├── index.html              # Generated page: health banner + data snapshot
+│   ├── style.css               # Dashboard styles (mobile-first, dark)
+│   └── app.js                  # Tabs, filters, pagination, preview modal, live Sheet refresh
 ├── scripts/
 │   ├── dup_guard.sh            # Skips a run if another succeeded in the last minute
 │   └── git_push_retry.sh       # Rebase + retry git push
@@ -184,6 +185,12 @@ Tips:
 ```
 
 ---
+
+## 5b. Two Instagram pages and big Reels
+
+**Two pages.** Add the secret `BUFFER_CHANNEL_ID_PAGE2`. A video whose filename contains `slot2` or `slot5` (any case) is posted to that channel. Everything else goes to the other Instagram channel in Buffer (auto-discovered, never the PAGE2 one). If the secret is missing, a `slot2`/`slot5` Reel stops with a clear error and is never posted to the main page. The dashboard splits the two pages with the same rule.
+
+**Big Reels (`multipart_mp4_v1`).** A service account has no storage quota, so it cannot create a large MP4 in a normal My Drive. The producer therefore uploads 4 MB chunks `<base>.mp4.part00, part01, ...`, then a small user-owned placeholder `<base>.mp4`, then `<base>.mp4.manifest.json` (type, `target_file_id`, `total_parts`, `total_bytes`, `sha256`, parts list), and only then the Sheet row with `Drive Link` pointing at the placeholder. `upload_reel.py` finds the manifest, downloads and joins the parts, checks size and SHA-256, and overwrites the placeholder in place (stored in the owner's quota). Then it posts as usual and cleans up the chunks and manifest. A Reel without a manifest follows the normal flow. If the checksum does not match, nothing is overwritten or posted and the row is marked `FAILED`.
 
 ## 6. Limits and things to know
 
@@ -204,7 +211,7 @@ Tips:
 | `File not found` / 403 | Folder not shared with the service account, or the Drive Link is wrong. Fix the link or filename, set the row back to `READY`. |
 | Row stuck in `TIMEOUT:<id>` | Normal for a few minutes. The next run confirms it. Do not set it back to READY before checking Instagram, or it may post twice. |
 | Many `FAILED` rows after an outage | Set them back to `READY` by hand once Buffer/Meta is healthy. |
-| Dashboard says "Live sheet unavailable" | Sheet must be "Anyone with the link: Viewer", and `SHEET_ID` in `docs/live.js` must be yours. |
+| Dashboard says "Live sheet unavailable" | Sheet must be "Anyone with the link: Viewer", and `SHEET_ID` in `docs/app.js` must be yours. |
 | GitHub cron never runs | Known free-tier behaviour. Use the Apps Script trigger. |
 
 More operator notes are in [HANDOVER.md](HANDOVER.md).

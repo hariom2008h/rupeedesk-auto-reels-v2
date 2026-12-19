@@ -1,13 +1,17 @@
+import hashlib
+import io
 import json
 import os
 import re
 import sys
+import tempfile
 import time
 import gspread
 import requests
 from google.oauth2.service_account import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
+from googleapiclient.http import MediaFileUpload, MediaInMemoryUpload, MediaIoBaseDownload
 
 SCOPES = [
     "https://www.googleapis.com/auth/drive",
@@ -245,6 +249,234 @@ class ChannelRouter:
         return self._main_id
 
 
+# --------------------------------------------------------------------------------------
+# multipart_mp4_v1: big Reels arrive as 4 MB chunks + a user-owned placeholder .mp4
+# --------------------------------------------------------------------------------------
+# Producer upload order: <base>.mp4.partNN chunks -> placeholder <base>.mp4 (user-owned)
+# -> <base>.mp4.manifest.json -> Sheet row (READY, Drive Link = placeholder).
+# A service account has no storage quota, so it can never CREATE the big file; it OVERWRITES
+# the user-owned placeholder in place (stored in the owner's quota) with the reassembled MP4.
+MULTIPART_TYPE = "multipart_mp4_v1"
+MANIFEST_SUFFIX = ".manifest.json"
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+class _HashingWriter:
+    """File-like sink for MediaIoBaseDownload: writes to disk while hashing and counting."""
+
+    def __init__(self, out, sha):
+        self.out, self.sha, self.count = out, sha, 0
+
+    def write(self, data):
+        self.out.write(data)
+        self.sha.update(data)
+        self.count += len(data)
+
+
+def find_multipart_manifest(drive, filename, folder_ids):
+    """Return the Drive item of '<filename>.manifest.json' (not trashed) or None."""
+    name = f"{filename}{MANIFEST_SUFFIX}"
+    for folder_id in folder_ids:
+        if not folder_id:
+            continue
+        found = find_drive_item(drive, name, parent_id=folder_id)
+        if found:
+            return found
+    return None
+
+
+def read_drive_bytes(drive, file_id):
+    buf = io.BytesIO()
+    downloader = MediaIoBaseDownload(buf, drive.files().get_media(fileId=file_id, supportsAllDrives=True))
+    done = False
+    while not done:
+        _, done = downloader.next_chunk(num_retries=3)
+    return buf.getvalue()
+
+
+def stream_drive_file(drive, file_id, writer):
+    downloader = MediaIoBaseDownload(
+        writer,
+        drive.files().get_media(fileId=file_id, supportsAllDrives=True),
+        chunksize=8 * 1024 * 1024,
+    )
+    done = False
+    while not done:
+        _, done = downloader.next_chunk(num_retries=3)
+
+
+def parse_multipart_manifest(raw, filename):
+    """Validate the manifest. Any problem means this row's upload is bad -> RowError."""
+    try:
+        m = json.loads(raw.decode("utf-8"))
+    except Exception as err:
+        raise RowError(f"[MULTIPART] ERROR: manifest for {filename} is not valid JSON ({err}).")
+    if not isinstance(m, dict) or m.get("type") != MULTIPART_TYPE:
+        raise RowError(f"[MULTIPART] ERROR: manifest for {filename} has type {m.get('type') if isinstance(m, dict) else None!r}, expected {MULTIPART_TYPE!r}.")
+    try:
+        total_parts = int(m["total_parts"])
+        total_bytes = int(m["total_bytes"])
+        parts = sorted(m["parts"], key=lambda p: int(p["index"]))
+        indexes = [int(p["index"]) for p in parts]
+        for p in parts:
+            if not p.get("file_id"):
+                raise KeyError("part without file_id")
+    except Exception as err:
+        raise RowError(f"[MULTIPART] ERROR: manifest for {filename} is incomplete or malformed ({err!r}).")
+    if total_parts <= 0 or total_bytes <= 0:
+        raise RowError(f"[MULTIPART] ERROR: manifest for {filename} has non-positive total_parts/total_bytes.")
+    if len(parts) != total_parts or indexes != list(range(total_parts)):
+        raise RowError(
+            f"[MULTIPART] ERROR: manifest for {filename} lists parts {indexes} but total_parts={total_parts} "
+            f"(expected indexes 0..{total_parts - 1})."
+        )
+    sha = str(m.get("sha256", "")).strip().lower()
+    if not SHA256_RE.match(sha):
+        raise RowError(f"[MULTIPART] ERROR: manifest for {filename} has an invalid sha256.")
+    return {
+        "filename": m.get("filename") or filename,
+        "target_file_id": str(m.get("target_file_id") or "").strip(),
+        "total_parts": total_parts,
+        "total_bytes": total_bytes,
+        "sha256": sha,
+        "parts": parts,
+    }
+
+
+def prepare_multipart_mp4(drive, link_file_id, filename, queue_folder_id, row_idx):
+    """Reassemble a multipart Reel into its placeholder file, if the row has a manifest.
+
+    Returns None when there is no manifest (the normal single-file flow runs untouched).
+    Otherwise returns {"file_id", "manifest_file_id", "manifest"} where file_id is the
+    placeholder that now holds the full MP4. Raises RowError and changes nothing in Drive
+    when the parts do not match the manifest (size or SHA-256).
+    """
+    parents = [queue_folder_id]
+    try:
+        meta = drive.files().get(fileId=link_file_id, fields="parents", supportsAllDrives=True).execute()
+        parents += [p for p in meta.get("parents", []) if p not in parents]
+    except HttpError:
+        pass
+    manifest_item = find_multipart_manifest(drive, filename, parents)
+    if not manifest_item:
+        return None
+
+    print(f"[MULTIPART] Row {row_idx}: manifest found for {filename} (id {manifest_item['id']}).")
+    manifest = parse_multipart_manifest(read_drive_bytes(drive, manifest_item["id"]), filename)
+    target_id = manifest["target_file_id"] or link_file_id
+    info = {"file_id": target_id, "manifest_file_id": manifest_item["id"], "manifest": manifest}
+
+    target = drive.files().get(
+        fileId=target_id, fields="size,capabilities(canEdit),owners(emailAddress)", supportsAllDrives=True
+    ).execute()
+    if int(target.get("size") or 0) == manifest["total_bytes"]:
+        print("[MULTIPART] Target already reassembled, skipping reassembly")
+        return info
+    if not target.get("capabilities", {}).get("canEdit"):
+        raise RowError(
+            f"[MULTIPART] ERROR: the service account cannot edit target file {target_id}. "
+            "Share the placeholder/folder with the service account as Editor."
+        )
+
+    sha = hashlib.sha256()
+    fd, local_path = tempfile.mkstemp(prefix="multipart_", suffix=".mp4", dir="/tmp")
+    os.close(fd)
+    try:
+        writer_count = 0
+        with open(local_path, "wb") as out:
+            writer = _HashingWriter(out, sha)
+            for part in manifest["parts"]:
+                before = writer.count
+                stream_drive_file(drive, part["file_id"], writer)
+                print(f"[MULTIPART] part {int(part['index']):02d} {part.get('name', '')}: {writer.count - before} bytes")
+            writer_count = writer.count
+        digest = sha.hexdigest()
+        if writer_count != manifest["total_bytes"] or digest != manifest["sha256"]:
+            raise RowError(
+                f"[MULTIPART] ERROR: {filename} assembled {writer_count} bytes / sha256 {digest}, manifest says "
+                f"{manifest['total_bytes']} bytes / sha256 {manifest['sha256']}. Drive, Buffer and the Sheet were NOT touched."
+            )
+        print(
+            f"[MULTIPART] Reassembled {filename} ({manifest['total_parts']} parts, "
+            f"{manifest['total_bytes']} bytes) — SHA-256 VERIFIED OK"
+        )
+
+        drive.files().update(
+            fileId=target_id,
+            media_body=MediaFileUpload(local_path, mimetype="video/mp4", resumable=True, chunksize=8 * 1024 * 1024),
+            body={"mimeType": "video/mp4"},
+            fields="id,size",
+            supportsAllDrives=True,
+        ).execute(num_retries=3)
+        new_size = int(
+            drive.files().get(fileId=target_id, fields="size", supportsAllDrives=True).execute().get("size") or 0
+        )
+        if new_size != manifest["total_bytes"]:
+            raise RuntimeError(
+                f"[MULTIPART] ERROR: after overwrite {target_id} is {new_size} bytes, expected {manifest['total_bytes']}. Will retry."
+            )
+        print(f"[MULTIPART] Overwrote placeholder {target_id} in place ({new_size} bytes).")
+    finally:
+        try:
+            os.remove(local_path)
+        except OSError:
+            pass
+    return info
+
+
+def load_multipart_for_cleanup(drive, filename, queue_folder_id):
+    """Manifest info for a Reel that was posted in an earlier run (TIMEOUT -> POSTED). Never raises."""
+    try:
+        item = find_multipart_manifest(drive, filename, [queue_folder_id])
+        if not item:
+            return None
+        manifest = parse_multipart_manifest(read_drive_bytes(drive, item["id"]), filename)
+        return {"file_id": manifest["target_file_id"], "manifest_file_id": item["id"], "manifest": manifest}
+    except Exception as err:
+        print(f"[MULTIPART] cleanup lookup skipped for {filename}: {err}")
+        return None
+
+
+def cleanup_multipart_artifacts(drive, mp, posted_folder, queue_folder_id):
+    """Best effort, never raises: trash the .partNN chunks and the manifest.
+
+    If trashing is refused (403), shrink the file to 0 bytes and move it out of
+    Auto_Reels_Queue (into Posted when available) so it can never be picked up again."""
+    if not mp:
+        return
+    ids = [(p["file_id"], p.get("name", "part")) for p in mp["manifest"]["parts"]]
+    ids.append((mp["manifest_file_id"], mp["manifest"]["filename"] + MANIFEST_SUFFIX))
+    for file_id, name in ids:
+        try:
+            drive.files().update(fileId=file_id, body={"trashed": True}, supportsAllDrives=True).execute()
+            print(f"[MULTIPART] cleanup: trashed {name}")
+            continue
+        except HttpError as err:
+            code = getattr(err.resp, "status", None)
+            if code == 404:
+                continue
+            print(f"[MULTIPART] cleanup: cannot trash {name} (HTTP {code}); trying to shrink + move.")
+        except Exception as err:
+            print(f"[MULTIPART] cleanup: cannot trash {name} ({err}); trying to shrink + move.")
+        try:
+            drive.files().update(
+                fileId=file_id,
+                media_body=MediaInMemoryUpload(b"", mimetype="application/octet-stream"),
+                supportsAllDrives=True,
+            ).execute()
+            print(f"[MULTIPART] cleanup: shrank {name} to 0 bytes")
+            if posted_folder:
+                drive.files().update(
+                    fileId=file_id,
+                    addParents=posted_folder["id"],
+                    removeParents=queue_folder_id,
+                    supportsAllDrives=True,
+                ).execute()
+                print(f"[MULTIPART] cleanup: moved {name} out of Auto_Reels_Queue")
+        except Exception as err:
+            print(f"::warning::[MULTIPART] cleanup of {name} failed (non-fatal): {err}")
+
+
 def get_cell(row, idx):
     return row[idx].strip() if idx < len(row) and row[idx] else ""
 
@@ -458,6 +690,12 @@ def reconcile_timeouts(api_key, drive, ws, rows, cols, queue_folder_id, posted_f
             if file_id:
                 revoke_public_permissions(drive, file_id)
                 move_to_posted(drive, file_id, posted_folder)
+            cleanup_multipart_artifacts(
+                drive,
+                load_multipart_for_cleanup(drive, get_cell(row, cols["filename"]), queue_folder_id),
+                posted_folder,
+                queue_folder_id,
+            )
             changed = True
         elif outcome == "error":
             print(f"Row {idx}: earlier TIMEOUT post {post_id} failed in Buffer: {detail}")
@@ -531,6 +769,12 @@ def post_one_row(api_key, router, drive, ws, cols, row_idx, row, queue_folder_id
 
     file_id = resolve_accessible_file(drive, drive_link, filename, queue_folder_id, row_idx)
 
+    # multipart_mp4_v1: if a manifest exists, rebuild the full MP4 into the user-owned
+    # placeholder first. No manifest -> mp is None and nothing below changes.
+    mp = prepare_multipart_mp4(drive, file_id, filename, queue_folder_id, row_idx)
+    if mp:
+        file_id = mp["file_id"]
+
     # Route by the real Drive filename (fall back to the Sheet cell). Done BEFORE any
     # Drive permission is opened, so a routing error leaves nothing behind.
     try:
@@ -583,6 +827,7 @@ def post_one_row(api_key, router, drive, ws, cols, row_idx, row, queue_folder_id
         set_status(ws, row_idx, cols["status"], "POSTED")
         print(f"Row {row_idx} marked as POSTED in Reels_Topic_Tracker.")
         move_to_posted(drive, file_id, posted_folder)
+        cleanup_multipart_artifacts(drive, mp, posted_folder, queue_folder_id)
         return "posted", detail
 
     if outcome == "error":
